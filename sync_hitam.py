@@ -204,7 +204,6 @@ def fetch_marks(session: requests.Session, roll_no: str):
                 exam_data[exam_name] = cols[1:]
 
         if header_subjects and exam_data:
-            print("\n>> PRESENT SEMESTER MARKS (CONTINUOUS INTERNAL EVALUATION)")
             exams = list(exam_data.keys())
             header_str = f"{'Subject':<20} | " + " | ".join(f"{e:^10}" for e in exams)
             print("-" * len(header_str))

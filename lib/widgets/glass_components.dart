@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'chalkflow_geometry.dart';
+export 'chalkflow_geometry.dart';
 
 // ============================================================================
 // 1. LUMINOUS SILK AURORA PAINTER (STUDENT DASHBOARD SIGNATURE BACKDROP)
@@ -52,6 +54,7 @@ class GlassScaffold extends StatelessWidget {
       floatingActionButton: floatingActionButton,
       bottomNavigationBar: bottomNavigationBar,
       body: Stack(
+        fit: StackFit.expand,
         children: [
           Positioned.fill(
             child: RepaintBoundary(
@@ -62,7 +65,9 @@ class GlassScaffold extends StatelessWidget {
             ),
           ),
           SafeArea(
-            child: body,
+            child: SizedBox.expand(
+              child: body,
+            ),
           ),
         ],
       ),

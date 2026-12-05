@@ -243,6 +243,8 @@ class NotificationService {
       category = AndroidNotificationCategory.status;
     }
 
+    final cleanTitle = title.replaceAll('⚠️', '').trim();
+
     final AndroidNotificationDetails androidDetails =
         AndroidNotificationDetails(
       targetChannelId,
@@ -257,7 +259,7 @@ class NotificationService {
       category: category,
       styleInformation: BigTextStyleInformation(
         body,
-        contentTitle: title,
+        contentTitle: cleanTitle,
         summaryText: summaryHeader,
       ),
     );
@@ -280,12 +282,12 @@ class NotificationService {
         id: id == 0
             ? DateTime.now().millisecondsSinceEpoch.remainder(100000)
             : id,
-        title: title,
+        title: cleanTitle,
         body: body,
         notificationDetails: platformDetails,
         payload: payload ?? (isAttendance ? 'attendance' : type),
       );
-      debugPrint('Notification displayed: $title');
+      debugPrint('Notification displayed: $cleanTitle');
     } catch (e) {
       debugPrint('Failed to show notification: $e');
     }
@@ -424,10 +426,14 @@ class NotificationService {
         // Broadcast real-time live report immediately so UI screens update with 0ms delay
         _attendanceUpdateController.add(report);
         await checkAndNotifyAttendance(report);
+        // Check shortage warning (<75% attendance)
         await checkShortageWarning(report);
         // Automatically check if evening attendance summary should be pushed
         await checkAndPushEveningSummary(report);
       }
+      // Check unpaid fees and current period reminders independently
+      await checkAndNotifyFees(roll);
+      await checkAndNotifyCurrentPeriod();
     } catch (e) {
       debugPrint('Background attendance sync error: $e');
     }
@@ -452,16 +458,16 @@ class NotificationService {
         scraper.fetchStudentBacklogs(roll),
         scraper.fetchStudentAcademicRegister(roll),
       ]);
+      await checkAndNotifyAllStudentAlerts(roll);
     } catch (_) {}
   }
 
-  /// Formats attendance percentage safely avoiding rounding up to 75.0% when below cutoff
+  /// Formats attendance percentage safely avoiding rounding up to 75.00% when below cutoff
   static String formatReportPercentage(double pct) {
-    if (pct < 75.0 && pct.toStringAsFixed(1) == '75.0') {
-      final f2 = pct.toStringAsFixed(2);
-      return (double.tryParse(f2) ?? 0.0) >= 75.0 ? '74.99' : f2;
+    if (pct < 75.0 && pct.toStringAsFixed(2) == '75.00') {
+      return '74.99';
     }
-    return pct.toStringAsFixed(1);
+    return pct.toStringAsFixed(2);
   }
 
   /// Checks whether overall attendance is below the mandatory 75% cutoff
@@ -470,7 +476,8 @@ class NotificationService {
     StudentAttendanceReport report, {
     bool force = false,
   }) async {
-    if (report.overallPercentage >= 75.0) {
+    // Only warn if classes have actually been held (>0) and attendance is below 75%
+    if (report.totalHeld <= 0 || report.overallPercentage >= 75.0) {
       return;
     }
 
@@ -483,7 +490,12 @@ class NotificationService {
       final lastHeld = prefs.getInt(lastHeldKey) ?? -1;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
 
-      // Notify if: forced, OR classes held changed, OR more than 2 hours since last shortage alert
+      // Throttle rapid duplicates within 15 seconds
+      if (nowMs - lastNotifMs < 15 * 1000) {
+        return;
+      }
+
+      // Notify if: forced (e.g. on minimize), OR classes held changed, OR more than 2 hours since last shortage alert
       final bool shouldNotify = force ||
           (report.totalHeld != lastHeld) ||
           (nowMs - lastNotifMs > 2 * 3600 * 1000);
@@ -549,6 +561,315 @@ class NotificationService {
     } catch (e) {
       debugPrint('Error in checkShortageWarning: $e');
     }
+  }
+
+  /// Checks real-time fee dues and pushes an urgent notification if unpaid.
+  /// If fees are fully paid and no due, no notification is pushed.
+  Future<void> checkAndNotifyFees(String rollNo, {bool force = false}) async {
+    if (rollNo.isEmpty) return;
+    try {
+      final scraper = HitamScraperService();
+      StudentFeeReport? feeReport = scraper.latestFeeReport;
+      if (feeReport == null) {
+        try {
+          feeReport = await scraper.fetchStudentFees(rollNo);
+        } catch (_) {}
+      }
+
+      if (feeReport == null) return;
+
+      // If fees are paid and no due, do NOT push notification
+      if (feeReport.totalDue <= 0) {
+        debugPrint('NotificationService: Fees are fully paid (Due: ₹${feeReport.totalDue}). No notification required.');
+        return;
+      }
+
+      final prefs = await SharedPreferences.getInstance();
+      final lastFeeNotifKey = 'last_fee_notif_time_$rollNo';
+      final lastFeeDueKey = 'last_fee_notif_due_$rollNo';
+
+      final lastNotifMs = prefs.getInt(lastFeeNotifKey) ?? 0;
+      final lastDue = prefs.getDouble(lastFeeDueKey) ?? -1.0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+      // Throttle rapid duplicates within 15 seconds
+      if (nowMs - lastNotifMs < 15 * 1000) {
+        return;
+      }
+
+      final bool shouldNotify = force ||
+          (feeReport.totalDue != lastDue) ||
+          (nowMs - lastNotifMs > 3 * 3600 * 1000);
+
+      if (shouldNotify) {
+        await prefs.setInt(lastFeeNotifKey, nowMs);
+        await prefs.setDouble(lastFeeDueKey, feeReport.totalDue);
+
+        final int notifId = ('fees_$rollNo'.hashCode).abs().remainder(100000);
+        final dueStr = feeReport.totalDue.toStringAsFixed(0);
+
+        final unpaidItems = feeReport.items.where((i) => i.due > 0).toList();
+        final detailStr = unpaidItems.isNotEmpty
+            ? unpaidItems.map((i) => '${i.feeName}: ₹${i.due.toStringAsFixed(0)}').join(', ')
+            : 'Total Due: ₹$dueStr';
+
+        await showNotification(
+          id: notifId,
+          title: 'Pending College Fees: ₹$dueStr Due',
+          body: 'You have unpaid college fees totaling ₹$dueStr ($detailStr).\nPlease complete payment to avoid late registration charges.',
+          payload: 'fees',
+          type: 'fee',
+        );
+
+        try {
+          await http.post(
+            Uri.parse('${ApiConfig.baseUrl}/api/notifications'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'title': 'Pending College Fees: ₹$dueStr Due',
+              'body': 'You have unpaid college fees totaling ₹$dueStr ($detailStr).\nPlease complete payment to avoid registration holds.',
+              'targetRole': 'student',
+              'senderRole': 'admin',
+              'senderName': 'HITAM Accounts Department',
+              'type': 'fee',
+              'priority': 'urgent',
+              'targetScreen': 'fees',
+              'userId': rollNo,
+            }),
+          ).timeout(const Duration(seconds: 4));
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('Error in checkAndNotifyFees: $e');
+    }
+  }
+
+  /// Checks today's timetable period and pushes a reminder with subject and faculty name
+  Future<void> checkAndNotifyCurrentPeriod({bool force = false}) async {
+    try {
+      final scraper = HitamScraperService();
+      StudentTimeTableReport? ttReport = scraper.latestTimeTable;
+      if (ttReport == null) {
+        try {
+          ttReport = await scraper.fetchStudentTimeTable();
+        } catch (_) {}
+      }
+
+      if (ttReport == null || ttReport.schedules.isEmpty) return;
+
+      final now = DateTime.now();
+      final dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      final currentDayName = dayNames[now.weekday - 1];
+
+      // Strict real-time day check: ONLY look for today's schedule (e.g. Wednesday classes on Wednesday)
+      final matchingDays = ttReport.schedules.where(
+        (s) => s.day.toLowerCase().trim() == currentDayName.toLowerCase().trim(),
+      );
+
+      if (matchingDays.isEmpty) {
+        // Today is not a scheduled timetable lecture day (e.g. Sunday)
+        return;
+      }
+
+      final todaySchedule = matchingDays.first;
+      if (todaySchedule.subjects.isEmpty) return;
+
+      int targetPeriodIndex = -1;
+      String targetSubjectCode = '';
+      String targetTiming = '';
+
+      final defaultPeriodTimes = [
+        const TimeOfDay(hour: 9, minute: 15),  // Period 1 (09:15 - 10:15 AM)
+        const TimeOfDay(hour: 10, minute: 15), // Period 2 (10:15 - 11:15 AM)
+        const TimeOfDay(hour: 11, minute: 15), // Period 3 (11:15 AM - 12:15 PM)
+        const TimeOfDay(hour: 13, minute: 0),  // Period 4 (01:00 - 02:00 PM)
+        const TimeOfDay(hour: 14, minute: 0),  // Period 5 (02:00 - 03:00 PM)
+        const TimeOfDay(hour: 15, minute: 0),  // Period 6 (03:00 - 04:00 PM)
+      ];
+
+      final currentMinutes = now.hour * 60 + now.minute;
+
+      for (int i = 0; i < todaySchedule.subjects.length; i++) {
+        final code = todaySchedule.subjects[i].trim();
+        if (code.isEmpty || code == '-' || code.toUpperCase() == 'LUNCH' || code.toUpperCase() == 'BREAK') {
+          continue;
+        }
+
+        int startHour = 9 + i;
+        int startMin = 15;
+        int durationMins = 60;
+
+        if (i < defaultPeriodTimes.length) {
+          startHour = defaultPeriodTimes[i].hour;
+          startMin = defaultPeriodTimes[i].minute;
+        }
+
+        if (i + 1 < ttReport.periodHeaders.length) {
+          final hText = ttReport.periodHeaders[i + 1];
+          final matches = RegExp(r'(\d{1,2})[:.](\d{2})').allMatches(hText).toList();
+          if (matches.isNotEmpty) {
+            int h1 = int.parse(matches[0].group(1)!);
+            final m1 = int.parse(matches[0].group(2)!);
+            if (h1 < 8) h1 += 12; // 1:00 PM -> 13:00
+            startHour = h1;
+            startMin = m1;
+            if (matches.length > 1) {
+              int h2 = int.parse(matches[1].group(1)!);
+              final m2 = int.parse(matches[1].group(2)!);
+              if (h2 < 8) h2 += 12;
+              durationMins = (h2 * 60 + m2) - (h1 * 60 + m1);
+              if (durationMins <= 0) durationMins = 60;
+            }
+          }
+        }
+
+        final periodStartMins = startHour * 60 + startMin;
+        final periodEndMins = periodStartMins + durationMins;
+
+        // Strictly check if current real time falls inside this period window (from 5 mins before start up to end)
+        if (currentMinutes >= (periodStartMins - 5) && currentMinutes < periodEndMins) {
+          targetPeriodIndex = i;
+          targetSubjectCode = code;
+          targetTiming = (i + 1 < ttReport.periodHeaders.length)
+              ? ttReport.periodHeaders[i + 1].trim()
+              : '${startHour.toString().padLeft(2, '0')}:${startMin.toString().padLeft(2, '0')}';
+          break;
+        }
+      }
+
+      // If no period is currently active in real time (e.g. at night or outside college hours), do NOT push
+      if (targetPeriodIndex == -1 || targetSubjectCode.isEmpty) {
+        return;
+      }
+
+      final alloc = ttReport.allocations.firstWhere(
+        (a) => a.code.toUpperCase() == targetSubjectCode.toUpperCase(),
+        orElse: () => SubjectFacultyAllocation(
+          code: targetSubjectCode,
+          name: targetSubjectCode,
+          facultyName: 'Department Faculty',
+        ),
+      );
+
+      final periodNum = targetPeriodIndex + 1;
+      final faculty = alloc.facultyName.isNotEmpty ? alloc.facultyName : 'Department Faculty';
+      final subName = alloc.name.isNotEmpty ? alloc.name : targetSubjectCode;
+
+      final prefs = await SharedPreferences.getInstance();
+      final lastPeriodKey = 'last_period_notif_${currentDayName}_$periodNum';
+      final lastPeriodMs = prefs.getInt(lastPeriodKey) ?? 0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+      // Throttle rapid duplicates within 15 seconds
+      if (nowMs - lastPeriodMs < 15 * 1000) {
+        return;
+      }
+
+      final bool shouldNotify = force || (nowMs - lastPeriodMs > 3 * 3600 * 1000);
+
+      if (shouldNotify) {
+        await prefs.setInt(lastPeriodKey, nowMs);
+
+        final notifId = ('period_${currentDayName}_$periodNum'.hashCode).abs().remainder(100000);
+
+        // Native push notification only — do not persist or store in notifications feed
+        await showNotification(
+          id: notifId,
+          title: 'Period $periodNum ($targetTiming): $subName',
+          body: 'Faculty: $faculty\nDay: $currentDayName • Scheduled timetable lecture.',
+          payload: 'timetable',
+          type: 'timetable',
+        );
+      }
+    } catch (e) {
+      debugPrint('Error in checkAndNotifyCurrentPeriod: $e');
+    }
+  }
+
+  /// Evaluates and triggers real-time student alerts for:
+  /// 1. Low attendance (0 - 74.99%)
+  /// 2. Pending college fees (if totalDue > 0)
+  /// 3. Today's current/upcoming timetable period with faculty name
+  Future<void> checkAndNotifyAllStudentAlerts(String rollNo, {bool force = false}) async {
+    final effectiveRoll = rollNo.isNotEmpty
+        ? rollNo
+        : (_activeWatchingRoll.isNotEmpty
+            ? _activeWatchingRoll
+            : (HitamAuthService().activeUserId ?? ''));
+    if (effectiveRoll.isEmpty) return;
+
+    try {
+      final scraper = HitamScraperService();
+
+      // 1. Attendance Check (0 - 74.99%)
+      StudentAttendanceReport? attReport = scraper.latestAttendanceReport;
+      if (attReport == null) {
+        try {
+          attReport = await scraper.fetchStudentAttendanceReport(effectiveRoll);
+        } catch (_) {}
+      }
+      if (attReport == null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final cachedPct = prefs.getDouble('hitam_student_percentage');
+          final cachedHeld = prefs.getInt('hitam_student_held') ?? 0;
+          final cachedAttended = prefs.getInt('hitam_student_attended') ?? 0;
+          final cachedBranch = prefs.getString('hitam_student_branch') ?? '';
+          final cachedName = prefs.getString('hitam_student_name') ?? '';
+          if (cachedHeld > 0 && cachedPct != null) {
+            attReport = StudentAttendanceReport(
+              rollNo: effectiveRoll,
+              studentName: cachedName,
+              course: 'B.Tech',
+              branch: cachedBranch,
+              semester: '',
+              totalHeld: cachedHeld,
+              totalAttended: cachedAttended,
+              overallPercentage: cachedPct,
+              subjects: [],
+            );
+          }
+        } catch (_) {}
+      }
+      if (attReport != null) {
+        await checkShortageWarning(attReport, force: force);
+      }
+
+      // 2. Fee Check (Unpaid college fees)
+      await checkAndNotifyFees(effectiveRoll, force: force);
+
+      // 3. Timetable Period with Faculty Name
+      await checkAndNotifyCurrentPeriod(force: force);
+    } catch (e) {
+      debugPrint('Error in checkAndNotifyAllStudentAlerts: $e');
+    }
+  }
+
+  /// Immediately evaluates and pushes notifications upon app minimize or being sent to background
+  Future<void> pushImmediateMinimizeAlerts() async {
+    String roll = _activeWatchingRoll.isNotEmpty
+        ? _activeWatchingRoll
+        : (HitamAuthService().activeUserId ?? '');
+
+    if (roll.isEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        roll = prefs.getString('hitam_user_id') ?? '';
+        if (roll.isNotEmpty) {
+          _activeWatchingRoll = roll;
+        }
+      } catch (_) {}
+    }
+
+    if (roll.isEmpty) return;
+
+    debugPrint('NotificationService: App minimized -> Triggering immediate alerts evaluation for $roll');
+
+    // 1. Evaluate attendance shortage, fees, and current timetable period
+    await checkAndNotifyAllStudentAlerts(roll, force: true);
+
+    // 2. Ensure all upcoming period reminders are synced and active
+    unawaited(syncTimetableAndReminders());
   }
 
   // ===========================================================================
@@ -1122,10 +1443,6 @@ class NotificationService {
   Future<void> pushAttendanceSummaryNotification(
     StudentAttendanceReport report,
   ) async {
-    final statusEmoji = report.overallPercentage >= 75.0
-        ? '✅'
-        : '⚠️';
-
     final standingAdvice = report.safeBunks > 0
         ? 'Safe Bunks Margin: ${report.safeBunks} classes remaining'
         : (report.classesNeeded > 0
@@ -1139,7 +1456,7 @@ class NotificationService {
 
     await showNotification(
       id: notifId,
-      title: '$statusEmoji Total Attendance: $pctFormatted% (${report.academicStatus})',
+      title: 'Total Attendance: $pctFormatted% (${report.academicStatus})',
       body: 'Classes Attended: ${report.totalAttended} / ${report.totalHeld} ($pctFormatted%)\n'
           '$standingAdvice across ${report.subjects.length} subjects.\n'
           'Tap to view subject-wise breakdown.',

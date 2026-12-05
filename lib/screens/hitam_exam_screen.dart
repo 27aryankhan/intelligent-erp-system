@@ -1602,6 +1602,12 @@ Official Computer-Generated Receipt (hitamexams.org)
     final bool loggedIn = _examService.isLoggedIn;
 
     return GlassScaffold(
+      background: const ChalkflowGeometry(
+        backgroundColor: Colors.black,
+        inkColor: Color(0xFFF2F2F2),
+        inkOpacity: 0.45,
+        speed: 24.0,
+      ),
       appBar: FrostedGlassAppBar(
         title: 'HITAM Exam',
         actions: loggedIn
@@ -1982,7 +1988,8 @@ Official Computer-Generated Receipt (hitamexams.org)
 
     return RefreshIndicator(
       color: const Color(0xFF38BDF8),
-      backgroundColor: const Color(0xFF0F1522),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       onRefresh: () async {
         await _examService.refreshNotifications();
         if (mounted) setState(() {});

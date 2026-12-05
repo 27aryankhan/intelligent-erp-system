@@ -100,6 +100,16 @@ exports.getNotifications = async (req, res) => {
         }
 
         // Fallback to in-memory store
+        // Purge unwanted / 0.0% / duplicate / timetable feed notifications
+        mockDb.notifications = mockDb.notifications.filter(n => {
+            const t = (n.title || "").toLowerCase();
+            const b = (n.body || "").toLowerCase();
+            if (t.startsWith("period ") || (n.type || "").toLowerCase() === "timetable") return false;
+            if (t.includes("0.0%") || b.includes("0/0 classes") || b.includes("(0/0)")) return false;
+            if (t.includes("low attendance warning")) return false;
+            return true;
+        });
+
         let list = mockDb.notifications.filter(n => {
             const matchRole = matchesRole(n.targetRole, role);
             const matchUser = !userId || !n.userId || n.userId === userId;
@@ -147,6 +157,23 @@ exports.sendNotification = async (req, res) => {
         const sRole = (senderRole || (role === "faculty" ? "admin" : "faculty")).toLowerCase();
         const sName = senderName || (sRole === "admin" ? "HITAM Administration" : "Dr. Ramesh Kumar (Faculty)");
         const now = new Date().toISOString();
+
+        // Do not store period/timetable notifications in in-app notification feed per user request
+        if (title.toLowerCase().startsWith("period ") || notifType === "timetable" || screen === "timetable") {
+            return res.status(200).json({ message: "Timetable notification pushed natively without feed storage.", pushStatus: "dispatched_realtime" });
+        }
+
+        // Filter out zero-state 0.0% or duplicate Low Attendance Warning notifications
+        if (title.includes("0.0%") || notificationContent.includes("(0/0") || title.toLowerCase().includes("low attendance warning")) {
+            return res.status(200).json({ message: "Notification ignored (filtered)", pushStatus: "ignored" });
+        }
+
+        // Prevent duplicate attendance notifications for the same user in mockDb
+        if (notifType === "attendance") {
+            mockDb.notifications = mockDb.notifications.filter(n =>
+                !(n.type === "attendance" && (!targetUserId || n.userId === targetUserId))
+            );
+        }
 
         if (isConfigured && supabase) {
             const { data, error } = await supabase

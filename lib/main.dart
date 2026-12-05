@@ -92,8 +92,12 @@ class _IntelligentERPState extends State<IntelligentERP>
       NotificationService().syncAllStudentDataNow();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      // When minimized or removed to background, schedule immediate worker and alarms
+      // Immediate push on minimize:
+      // 1. Immediately evaluate and push alerts (shortage, fees, current period) to notification shade
+      NotificationService().pushImmediateMinimizeAlerts();
+      // 2. Schedule background WorkManager task and alarms for continued sync when app is killed
       BackgroundService().triggerImmediateSync();
       BackgroundService().checkAndScheduleIfLoggedIn();
     }
@@ -123,6 +127,9 @@ class _IntelligentERPState extends State<IntelligentERP>
           brightness: Brightness.dark,
           surface: Colors.black,
         ),
+        progressIndicatorTheme: const ProgressIndicatorThemeData(
+          refreshBackgroundColor: Colors.transparent,
+        ),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
             TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
@@ -142,6 +149,9 @@ class _IntelligentERPState extends State<IntelligentERP>
           seedColor: const Color(0xFF38BDF8),
           brightness: Brightness.dark,
           surface: Colors.black,
+        ),
+        progressIndicatorTheme: const ProgressIndicatorThemeData(
+          refreshBackgroundColor: Colors.transparent,
         ),
         useMaterial3: true,
       ),
@@ -1897,13 +1907,9 @@ class _StudentDashboardState extends State<StudentDashboard> {
       ),
       body: Stack(
         children: [
-          // Luminous cobalt & midnight obsidian silk aurora canvas
+          // Pure black background
           const Positioned.fill(
-            child: RepaintBoundary(
-              child: CustomPaint(
-                painter: LuminousSilkAuroraPainter(),
-              ),
-            ),
+            child: ColoredBox(color: Colors.black),
           ),
 
           // Main Scrollable Bento Grid Dashboard
@@ -1943,7 +1949,8 @@ class _StudentDashboardState extends State<StudentDashboard> {
                       )
                     : RefreshIndicator(
                         color: const Color(0xFF10B981),
-                        backgroundColor: const Color(0xFF1E293B),
+                        backgroundColor: Colors.transparent,
+                        elevation: 0,
                         onRefresh: () => fetchStudentData(forceLive: true),
                         child: SingleChildScrollView(
                           physics: const BouncingScrollPhysics(
@@ -2250,19 +2257,9 @@ class _StudentDashboardState extends State<StudentDashboard> {
     final isEligible = currentAttendance >= 75.0;
     final progressColor = isEligible ? const Color(0xFF10B981) : const Color(0xFFEF4444);
 
-    final String attendanceDisplay;
-    if (currentAttendance < 75.0) {
-      if (currentAttendance.toStringAsFixed(1) == '75.0') {
-        final f2 = currentAttendance.toStringAsFixed(2);
-        attendanceDisplay = (double.tryParse(f2) ?? 0.0) >= 75.0 ? '74.99%' : '$f2%';
-      } else {
-        attendanceDisplay = '${currentAttendance.toStringAsFixed(1)}%';
-      }
-    } else {
-      attendanceDisplay = currentAttendance.truncateToDouble() == currentAttendance
-          ? '${currentAttendance.toInt()}%'
-          : '${currentAttendance.toStringAsFixed(1)}%';
-    }
+    final String attendanceDisplay = currentAttendance < 75.0 && currentAttendance.toStringAsFixed(2) == '75.00'
+        ? '74.99%'
+        : '${currentAttendance.toStringAsFixed(2)}%';
 
     return _buildGlassContainer(
       width: double.infinity,
@@ -2365,6 +2362,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
                 ),
                 Text(
                   attendanceDisplay,
+                  maxLines: 1,
                   style: TextStyle(
                     fontSize: attendanceDisplay.length > 5 ? 12.0 : 13.5,
                     fontWeight: FontWeight.w800,
@@ -4078,7 +4076,8 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
                     constraints: const BoxConstraints(maxWidth: 1080),
                     child: RefreshIndicator(
                       color: const Color(0xFF10B981),
-                      backgroundColor: const Color(0xFF1E293B),
+                      backgroundColor: Colors.transparent,
+                      elevation: 0,
                       onRefresh: fetchAttendanceData,
                       child: SingleChildScrollView(
                         physics: const AlwaysScrollableScrollPhysics(
@@ -4304,21 +4303,33 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (title == 'Project Milestone Review & Code Submission' ||
         title == 'Campus Placement Registration Open' ||
         title.startsWith('Daily Attendance Recorded: Present') ||
+        title.startsWith('Attendance Recorded: Present') ||
         title == 'Assignment Due in 24 Hours' ||
         title.startsWith('Tuition Fee Due Reminder') ||
         title.startsWith('Semester 6 Mid-Term Hall Tickets') ||
+        title.startsWith('Semester 6 Hall Tickets') ||
         title.startsWith('Ward Daily Attendance') ||
         title.startsWith('Fee Reminder:') ||
+        title.startsWith('Fee Payment Reminder') ||
         title.startsWith('Parent-Teacher Meeting') ||
         title.startsWith('Mid-Term Progress:') ||
+        title.startsWith('Academic Performance') ||
         title.startsWith('35 Assignment Submissions') ||
+        title.startsWith('35 New Assignment') ||
         title.startsWith('Daily Attendance Lock') ||
         title.startsWith('Student Medical Leave') ||
         title.startsWith('Department Curriculum Council') ||
+        title.startsWith('Curriculum Committee Meeting') ||
         title.startsWith('Daily Tuition Fee Collection') ||
+        title.startsWith('Daily Fee Collection Summary') ||
         title.startsWith('Staff Leave Applications') ||
+        title.startsWith('Staff Leave Approval') ||
         title.startsWith('Biometric Campus Gate') ||
-        title.startsWith('Symposium Circular')) {
+        title.startsWith('Biometric Access Server Sync') ||
+        title.startsWith('Symposium Circular') ||
+        title.startsWith('Campus Broadcast Ready') ||
+        title.contains('Independence Day') ||
+        title.contains('Perceptron Implementation')) {
       return true;
     }
     return false;
@@ -4357,6 +4368,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       return {};
     }
 
+    // Do not show period / timetable notifications in in-app notification screen per user request
+    if (title.toLowerCase().startsWith('period ') ||
+        (item['type'] ?? '').toString().toLowerCase() == 'timetable' ||
+        (item['targetScreen'] ?? '').toString().toLowerCase() == 'timetable') {
+      return {};
+    }
+
+    // Filter out invalid/zero-state shortage and duplicate warning formats per user request
+    final titleLower = title.toLowerCase();
+    final bodyLower = body.toLowerCase();
+    if (titleLower.contains('0.0%') ||
+        bodyLower.contains('0.0%') ||
+        bodyLower.contains('0/0 classes') ||
+        bodyLower.contains('(0/0 classes)') ||
+        bodyLower.contains('(0/0)') ||
+        titleLower.contains('low attendance warning')) {
+      return {};
+    }
+
     final type = (item['type'] ?? 'general').toString().toLowerCase();
     final targetScreen = (item['targetScreen'] ?? type).toString().toLowerCase();
     final priority = (item['priority'] ?? 'normal').toString().toLowerCase();
@@ -4391,24 +4421,37 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     };
   }
 
-  Future<List<Map<String, dynamic>>> _generateStudentDataAlerts() async {
+  Future<List<Map<String, dynamic>>> _generateStudentDataAlerts({bool skipNetwork = false}) async {
     final List<Map<String, dynamic>> alerts = [];
     if (activeRole != 'student' && activeRole != 'parent') return alerts;
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final scraper = HitamScraperService();
-      StudentAttendanceReport? report = scraper.latestAttendanceReport;
 
-      final roll = NotificationService().currentUserId.isNotEmpty
-          ? NotificationService().currentUserId
-          : (prefs.getString('hitam_user_id') ?? '');
+      String roll = (HitamAuthService().activeUserId ?? '').trim();
+      if (roll.isEmpty) {
+        roll = NotificationService().currentUserId.trim();
+      }
+      if (roll.isEmpty) {
+        roll = (prefs.getString('hitam_user_id') ?? '').trim();
+      }
+
       final studentName = prefs.getString('hitam_student_name') ?? '';
       final cachedPct = prefs.getDouble('hitam_student_percentage');
       final cachedHeld = prefs.getInt('hitam_student_held') ?? 0;
       final cachedAttended = prefs.getInt('hitam_student_attended') ?? 0;
       final cachedBranch = prefs.getString('hitam_student_branch') ?? '';
 
+      // Trigger native notification push evaluation in background
+      if (roll.isNotEmpty && activeRole == 'student') {
+        unawaited(NotificationService().checkAndNotifyAllStudentAlerts(roll));
+      }
+
+      // =======================================================================
+      // 1. ATTENDANCE ALERT (Strictly 0 - 74.99% low attendance per requirement)
+      // =======================================================================
+      StudentAttendanceReport? report = scraper.latestAttendanceReport;
       if (report == null && roll.isNotEmpty) {
         if (cachedHeld > 0 && cachedPct != null) {
           report = StudentAttendanceReport(
@@ -4422,103 +4465,98 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             overallPercentage: cachedPct,
             subjects: [],
           );
+        } else if (!skipNetwork) {
+          try {
+            report = await scraper.fetchStudentAttendanceReport(roll);
+          } catch (_) {}
         }
       }
 
-      if (report == null && roll.isNotEmpty) {
-        try {
-          report = await scraper.fetchStudentAttendanceReport(roll);
-        } catch (_) {}
-      }
+      if (report != null && report.totalHeld > 0) {
+        final double pct = report.overallPercentage;
+        final int held = report.totalHeld;
+        final int attended = report.totalAttended;
 
-      if (report == null) return alerts;
-
-      final double pct = report.overallPercentage;
-      final int held = report.totalHeld;
-      final int attended = report.totalAttended;
-
-      if (held <= 0) return alerts;
-
-      if (activeRole == 'student') {
+        // ONLY push notification if attendance is between 0% and 74.99% (< 75.0%)
         if (pct < 75.0) {
           final int needed = report.classesNeeded > 0
               ? report.classesNeeded
               : (((0.75 * held) - attended) / 0.25).ceil().clamp(1, 999);
-          final pctDisplay = (pct < 75.0 && pct.toStringAsFixed(1) == '75.0')
-              ? ((double.tryParse(pct.toStringAsFixed(2)) ?? 0.0) >= 75.0 ? '74.99' : pct.toStringAsFixed(2))
-              : pct.toStringAsFixed(1);
+          final pctDisplay = (pct < 75.0 && pct.toStringAsFixed(2) == '75.00')
+              ? '74.99'
+              : pct.toStringAsFixed(2);
 
-          alerts.add({
-            'id': 'notif_shortage_${roll}_$held',
-            'userId': roll,
-            'targetRole': 'student',
-            'senderRole': 'admin',
-            'senderName': 'HITAM Academic Cell',
-            'title': 'Attendance Shortage: $pctDisplay%',
-            'body': 'Your aggregate attendance is $pctDisplay% ($attended / $held classes conducted), which is below the mandatory 75% cutoff.\n\n'
-                'You must attend the next $needed consecutive class(es) without absence to restore your semester examination clearance.',
-            'type': 'attendance',
-            'targetScreen': 'attendance',
-            'priority': 'urgent',
-            'isRead': false,
-            'timeAgo': 'Active Shortage Alert',
-          });
+          final classesNeededText = needed > 0
+              ? 'Need to attend $needed consecutive classes to reach 75%.'
+              : 'Attend upcoming classes to reach 75%.';
 
-          // Note: Individual subject-wise shortage notifications are disabled per user request
-        } else {
-          final int safeBunks = report.safeBunks;
-          alerts.add({
-            'id': 'notif_safe_${roll}_$held',
-            'userId': roll,
-            'targetRole': 'student',
-            'senderRole': 'admin',
-            'senderName': 'HITAM Academic Cell',
-            'title': 'Attendance: ${pct.toStringAsFixed(1)}%',
-            'body': 'You are currently in the safe zone with ${pct.toStringAsFixed(1)}% attendance ($attended/$held classes attended). '
-                '${safeBunks > 0 ? "You have $safeBunks safe classes margin remaining." : "Maintain regular attendance."}',
-            'type': 'attendance',
-            'targetScreen': 'attendance',
-            'priority': 'normal',
-            'isRead': false,
-            'timeAgo': 'Live Status',
-          });
+          if (activeRole == 'student') {
+            alerts.add({
+              'id': 'notif_shortage_$roll',
+              'userId': roll,
+              'targetRole': 'student',
+              'senderRole': 'admin',
+              'senderName': 'HITAM Academic Cell',
+              'title': 'Attendance Shortage: $pctDisplay%',
+              'body': 'Your aggregate attendance is $pctDisplay%, which is below the mandatory 75% cutoff ($attended/$held classes).\n$classesNeededText',
+              'type': 'attendance',
+              'targetScreen': 'attendance',
+              'priority': 'urgent',
+              'isRead': false,
+              'timeAgo': 'Active Alert',
+            });
+          } else if (activeRole == 'parent') {
+            final name = studentName.isNotEmpty ? studentName : roll;
+            alerts.add({
+              'id': 'notif_parent_shortage_$roll',
+              'userId': roll,
+              'targetRole': 'parent',
+              'senderRole': 'admin',
+              'senderName': 'HITAM Administration',
+              'title': 'Ward Attendance Shortage Alert: $pctDisplay%',
+              'body': 'Your ward ($name) is at $pctDisplay% attendance ($attended/$held classes), below the mandatory 75% cutoff.',
+              'type': 'attendance',
+              'targetScreen': 'attendance',
+              'priority': 'urgent',
+              'isRead': false,
+              'timeAgo': 'Action Required',
+            });
+          }
         }
-      } else if (activeRole == 'parent') {
-        final name = studentName.isNotEmpty ? studentName : roll;
-        if (pct < 75.0) {
-          final pctDisplay = (pct < 75.0 && pct.toStringAsFixed(1) == '75.0')
-              ? ((double.tryParse(pct.toStringAsFixed(2)) ?? 0.0) >= 75.0 ? '74.99' : pct.toStringAsFixed(2))
-              : pct.toStringAsFixed(1);
-          alerts.add({
-            'id': 'notif_parent_shortage_${roll}_$held',
-            'userId': roll,
-            'targetRole': 'parent',
-            'senderRole': 'admin',
-            'senderName': 'HITAM Administration',
-            'title': 'Ward Attendance Shortage Alert: $pctDisplay%',
-            'body': 'Your ward ($name) currently has an attendance of $pctDisplay% ($attended/$held classes), which is below the mandatory 75% cutoff. Please advise your ward to attend all upcoming classes.',
-            'type': 'attendance',
-            'targetScreen': 'attendance',
-            'priority': 'urgent',
-            'isRead': false,
-            'timeAgo': 'Action Required',
-          });
-        } else {
-          alerts.add({
-            'id': 'notif_parent_safe_${roll}_$held',
-            'userId': roll,
-            'targetRole': 'parent',
-            'senderRole': 'admin',
-            'senderName': 'HITAM Administration',
-            'title': 'Ward Attendance: ${pct.toStringAsFixed(1)}%',
-            'body': 'Your ward ($name) has an aggregate attendance of ${pct.toStringAsFixed(1)}% ($attended/$held classes) and is eligible for semester end examinations.',
-            'type': 'attendance',
-            'targetScreen': 'attendance',
-            'priority': 'normal',
-            'isRead': false,
-            'timeAgo': 'Live Status',
-          });
-        }
+      }
+
+      // =======================================================================
+      // 2. COLLEGE FEES ALERT (Only if fees are unpaid / totalDue > 0)
+      // =======================================================================
+      StudentFeeReport? feeReport = scraper.latestFeeReport;
+      if (feeReport == null && roll.isNotEmpty && !skipNetwork) {
+        try {
+          feeReport = await scraper.fetchStudentFees(roll);
+        } catch (_) {}
+      }
+
+      if (feeReport != null && feeReport.totalDue > 0) {
+        final due = feeReport.totalDue;
+        final unpaid = feeReport.items.where((i) => i.due > 0).toList();
+        final detailStr = unpaid.isNotEmpty
+            ? unpaid.map((i) => '${i.feeName}: ₹${i.due.toStringAsFixed(0)} due').join('\n• ')
+            : 'Total Outstanding: ₹${due.toStringAsFixed(0)}';
+
+        alerts.add({
+          'id': 'notif_fee_due_${roll}_${due.toInt()}',
+          'userId': roll,
+          'targetRole': activeRole,
+          'senderRole': 'admin',
+          'senderName': 'HITAM Accounts Department',
+          'title': 'Pending College Fees: ₹${due.toStringAsFixed(0)} Due',
+          'body': 'You have unpaid college fee balance of ₹${due.toStringAsFixed(0)}:\n• $detailStr\n\n'
+              'Please complete payment to avoid late fees and examination registration holds.',
+          'type': 'fee',
+          'targetScreen': 'fees',
+          'priority': 'urgent',
+          'isRead': false,
+          'timeAgo': 'Payment Required',
+        });
       }
     } catch (e) {
       debugPrint('Error generating student data alerts: $e');
@@ -4528,17 +4566,29 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> fetchNotifications() async {
-    setState(() {
-      isLoading = true;
-    });
+    // 1. Immediately render cached student data alerts with zero latency
+    final immediateAlerts = await _generateStudentDataAlerts(skipNetwork: true);
+    if (immediateAlerts.isNotEmpty && mounted) {
+      setState(() {
+        notifications = immediateAlerts;
+        isLoading = false;
+      });
+    } else if (mounted) {
+      setState(() {
+        isLoading = true;
+      });
+    }
 
-    final List<Map<String, dynamic>> combined = [];
+    // 2. Fetch fresh real-time student data alerts and backend broadcast notifications
+    final dynamicAlerts = await _generateStudentDataAlerts(skipNetwork: false);
+    final List<Map<String, dynamic>> combined = List.from(dynamicAlerts);
 
     try {
+      final effectiveUser = HitamAuthService().activeUserId ?? NotificationService().currentUserId;
       final res = await http
           .get(Uri.parse(
-              '${ApiConfig.baseUrl}/api/notifications?role=$activeRole&userId=${NotificationService().currentUserId}'))
-          .timeout(const Duration(seconds: 4));
+              '${ApiConfig.baseUrl}/api/notifications?role=$activeRole&userId=$effectiveUser'))
+          .timeout(const Duration(seconds: 3));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -4553,21 +4603,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ((tRole == 'students_parents' || tRole == 'students_and_parents') &&
                       (activeRole == 'student' || activeRole == 'parent'));
               if (matchesActiveRole) {
-                combined.add(norm);
+                final isAttendance = (norm['type'] ?? '').toString().toLowerCase() == 'attendance' ||
+                    (norm['title'] ?? '').toString().toLowerCase().contains('attendance');
+                if (isAttendance && combined.any((c) =>
+                    (c['type'] ?? '').toString().toLowerCase() == 'attendance' ||
+                    (c['title'] ?? '').toString().toLowerCase().contains('attendance'))) {
+                  continue;
+                }
+                if (!combined.any((c) => c['id'] == norm['id'])) {
+                  combined.add(norm);
+                }
               }
             }
           }
         }
       }
     } catch (_) {}
-
-    // Synthesize real-time alerts from individual student data
-    final dynamicAlerts = await _generateStudentDataAlerts();
-    for (var d in dynamicAlerts) {
-      if (!combined.any((n) => n['id'] == d['id'] || n['title'] == d['title'])) {
-        combined.add(d);
-      }
-    }
 
     if (mounted) {
       setState(() {
@@ -4917,9 +4968,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final target =
         (item['targetScreen'] ?? item['type'] ?? '').toString().toLowerCase();
 
-    if (target.contains('fee')) {
+    if (target.contains('timetable')) {
       Navigator.push(context,
-          MaterialPageRoute(builder: (_) => const ParentFeeDetailsScreen()));
+          MaterialPageRoute(builder: (_) => const StudentTimeTableScreen()));
+    } else if (target.contains('fee')) {
+      if (activeRole == 'student') {
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const StudentFeeDetailsScreen()));
+      } else {
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const ParentFeeDetailsScreen()));
+      }
     } else if (target.contains('attendance')) {
       Navigator.push(context,
           MaterialPageRoute(builder: (_) => const AttendanceDetailsScreen()));
@@ -4941,6 +5000,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return const Color(0xFF818CF8);
       case 'fee':
         return const Color(0xFFA855F7);
+      case 'timetable':
+        return const Color(0xFF06B6D4);
       case 'announcement':
         return const Color(0xFF10B981);
       case 'attendance':
@@ -4996,7 +5057,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget _buildFilterStrip() {
     List<String> categories = ['All', 'From Faculty', 'From Admin', 'Unread'];
     if (activeRole == 'student') {
-      categories.addAll(['Attendance', 'Assignment', 'Fee', 'Exam']);
+      categories.addAll(['Attendance', 'Fee']);
     } else if (activeRole == 'parent') {
       categories.addAll(['Attendance', 'Fee', 'Academic', 'Announcement']);
     } else if (activeRole == 'faculty') {
@@ -5200,6 +5261,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           return RefreshIndicator(
             onRefresh: fetchNotifications,
             color: const Color(0xFF10B981),
+            backgroundColor: Colors.transparent,
+            elevation: 0,
             child: isLoading
                 ? const Center(
                     child: CircularProgressIndicator(color: Color(0xFF10B981)),
@@ -5833,6 +5896,9 @@ class _StudentResultsScreenState extends State<StudentResultsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: fetchResults,
+        color: const Color(0xFF10B981),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: ListView(
           padding: EdgeInsets.symmetric(horizontal: isMobile ? (screenWidth < 400 ? 12 : 16) : 24, vertical: 14),
           physics: const AlwaysScrollableScrollPhysics(),
@@ -8927,6 +8993,9 @@ class _FacultyAssignmentsScreenState extends State<FacultyAssignmentsScreen> {
                 )
               : RefreshIndicator(
                   onRefresh: fetchAssignments,
+                  color: const Color(0xFF10B981),
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(20),
@@ -13071,20 +13140,6 @@ class _AdminFacultyManagementScreenState
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
                               ),
-                            ),
-
-                            const SizedBox(height: 10),
-
-                            Text(
-                              'Faculty ID: ${member['id']}',
-                              style: const TextStyle(fontSize: 15),
-                            ),
-
-                            const SizedBox(height: 5),
-
-                            Text(
-                              'Department: ${member['department']}',
-                              style: const TextStyle(fontSize: 15),
                             ),
 
                             const SizedBox(height: 5),

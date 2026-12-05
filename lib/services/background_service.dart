@@ -36,6 +36,14 @@ void callbackDispatcher() {
 
         // 5. Check if evening attendance summary should be dispatched
         await NotificationService().checkEveningSummaryNow();
+      } else {
+        // Even if WebPros network login encountered a temporary issue, evaluate cached student alerts & timetable
+        final prefs = await SharedPreferences.getInstance();
+        final roll = prefs.getString('hitam_user_id') ?? '';
+        if (roll.isNotEmpty) {
+          await NotificationService().checkAndNotifyAllStudentAlerts(roll);
+          await NotificationService().syncTimetableAndReminders();
+        }
       }
       debugPrint('Background Worker: Full attendance & timetable sync completed.');
     } catch (e) {

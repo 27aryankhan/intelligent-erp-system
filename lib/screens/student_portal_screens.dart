@@ -80,6 +80,8 @@ class _StudentBacklogsScreenState extends State<StudentBacklogsScreen> {
       body: RefreshIndicator(
         onRefresh: _loadBacklogs,
         color: const Color(0xFF10B981),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(
                 child: CircularProgressIndicator(color: Color(0xFF10B981)),
@@ -400,6 +402,8 @@ class _StudentFeeDetailsScreenState extends State<StudentFeeDetailsScreen> {
       body: RefreshIndicator(
         onRefresh: _loadFees,
         color: const Color(0xFF10B981),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator(color: Color(0xFF10B981)))
             : _errorMessage != null && items.isEmpty
@@ -890,6 +894,8 @@ class _StudentMarksScreenState extends State<StudentMarksScreen>
       body: RefreshIndicator(
         onRefresh: _loadMarks,
         color: Colors.white,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator(color: Colors.white))
             : TabBarView(
@@ -1298,6 +1304,8 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
       body: RefreshIndicator(
         onRefresh: _loadProfile,
         color: const Color(0xFF10B981),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _buildBody(p),
       ),
     );
@@ -1497,6 +1505,7 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
                   // Academic Details
                   _buildCardSection(
                     'ACADEMIC PROGRAM',
+
                     [
                       _buildInfoRow('Course', p?.course ?? '', Icons.school_outlined),
                       _buildInfoRow('Branch', p?.branch ?? '', Icons.account_tree_outlined),
@@ -1767,6 +1776,8 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
       body: RefreshIndicator(
         onRefresh: _loadTimeTable,
         color: const Color(0xFF10B981),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator(color: Color(0xFF10B981)))
             : ListView(
@@ -2363,6 +2374,8 @@ class _StudentAcademicRegisterScreenState
       body: RefreshIndicator(
         onRefresh: _loadAcademicRegister,
         color: const Color(0xFF34D399),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(
                 child: Padding(
@@ -3147,6 +3160,8 @@ class _StudentSpfBandScreenState extends State<StudentSpfBandScreen> {
       body: RefreshIndicator(
         onRefresh: _loadSpfBands,
         color: const Color(0xFF34D399),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         child: _isLoading
             ? const Center(
                 child: CircularProgressIndicator(

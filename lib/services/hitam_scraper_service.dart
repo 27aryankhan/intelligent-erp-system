@@ -789,6 +789,10 @@ class HitamScraperService {
                   overallHeld = int.tryParse(numStrings[0]) ?? 0;
                   overallAttended = int.tryParse(numStrings[1]) ?? 0;
                   overallPct = double.tryParse(numStrings[2]) ?? 0.0;
+                } else if (cells.length >= 4 && cells[0].text.trim().toUpperCase() == 'TOTAL') {
+                  overallHeld = int.tryParse(cells[1].text.trim()) ?? 0;
+                  overallAttended = int.tryParse(cells[2].text.trim()) ?? 0;
+                  overallPct = double.tryParse(cells[3].text.trim().replaceAll('%', '')) ?? 0.0;
                 }
               }
             }
