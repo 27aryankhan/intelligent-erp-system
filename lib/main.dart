@@ -1290,6 +1290,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
 
   double attendance = 0.0;
   StreamSubscription<StudentAttendanceReport>? _attendanceSubscription;
+  Timer? _prewarmTimer;
 
   @override
   void initState() {
@@ -1340,19 +1341,27 @@ class _StudentDashboardState extends State<StudentDashboard> {
           await NotificationService().checkShortageWarning(rep);
         }
 
-        // Background cache pre-warming for instant, smooth subscreen navigation
-        unawaited(() async {
-          try {
-            final scraper = HitamScraperService();
-            await Future.wait([
-              scraper.fetchStudentTimeTable(),
-              scraper.fetchStudentBacklogs(rollNo),
-              scraper.fetchStudentFees(rollNo),
-              scraper.fetchStudentMarks(rollNo),
-              scraper.fetchStudentSpfBands(),
-            ]);
-          } catch (_) {}
-        }());
+        // Stagger non-critical background cache pre-warming so initial scroll stays at 60/120fps
+        _prewarmTimer?.cancel();
+        _prewarmTimer = Timer(const Duration(milliseconds: 1200), () async {
+          if (!mounted) return;
+          final scraper = HitamScraperService();
+          final tasks = <Future<dynamic> Function()>[
+            if (scraper.latestTimeTable == null) () => scraper.fetchStudentTimeTable(),
+            if (scraper.latestBacklogs == null) () => scraper.fetchStudentBacklogs(rollNo),
+            if (scraper.latestFeeReport == null) () => scraper.fetchStudentFees(rollNo),
+            if (scraper.latestMarksReport == null) () => scraper.fetchStudentMarks(rollNo),
+            if (scraper.latestSpfBands == null) () => scraper.fetchStudentSpfBands(),
+          ];
+          for (final run in tasks) {
+            if (!mounted) return;
+            try {
+              await run();
+            } catch (_) {}
+            if (!mounted) return;
+            await Future.delayed(const Duration(milliseconds: 80));
+          }
+        });
       }
       if (!mounted) return;
       UpdateService().promptUpdateIfAvailable(context, silent: true);
@@ -1863,6 +1872,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
 
   @override
   void dispose() {
+    _prewarmTimer?.cancel();
     _attendanceSubscription?.cancel();
     super.dispose();
   }
@@ -1953,9 +1963,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
                         elevation: 0,
                         onRefresh: () => fetchStudentData(forceLive: true),
                         child: SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
-                          ),
+                          physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2048,10 +2056,8 @@ class _StudentDashboardState extends State<StudentDashboard> {
       child: ClipRRect(
         borderRadius: rradius,
         clipBehavior: Clip.antiAlias,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             decoration: BoxDecoration(
               borderRadius: rradius,
               gradient: const LinearGradient(
@@ -2111,8 +2117,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildGlassContainer({
@@ -2123,7 +2128,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
     Border? border,
     List<Color>? gradientColors,
     Color? backgroundColor,
-    bool enableBlur = true,
+    bool enableBlur = false,
     double? width,
   }) {
     return GlassContainer(
@@ -2143,7 +2148,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
     return LiquidGlassPill(
       borderRadius: 18,
       isSubtle: true,
-      enableBlur: true,
+      enableBlur: false,
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
       child: Text(
         label,
@@ -2163,7 +2168,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
     return _buildGlassContainer(
       borderRadius: 28,
       padding: EdgeInsets.zero,
-      enableBlur: true,
+      enableBlur: false,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -2312,7 +2317,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
                     const LiquidGlassPill(
                       borderRadius: 18,
                       isSubtle: true,
-                      enableBlur: true,
+                      enableBlur: false,
                       padding: EdgeInsets.symmetric(horizontal: 11, vertical: 4.5),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -2388,7 +2393,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       onTap: onTap,
-      enableBlur: true,
+      enableBlur: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -2529,7 +2534,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
       width: double.infinity,
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      enableBlur: true,
+      enableBlur: false,
       onTap: () {
         Navigator.push(
           context,
@@ -2584,7 +2589,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
       width: double.infinity,
       borderRadius: 26,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      enableBlur: true,
+      enableBlur: false,
       onTap: () {
         Navigator.push(
           context,
@@ -4080,9 +4085,7 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
                       elevation: 0,
                       onRefresh: fetchAttendanceData,
                       child: SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
+                        physics: const AlwaysScrollableScrollPhysics(),
                         padding: EdgeInsets.symmetric(
                           horizontal: horizontalPadding,
                           vertical: 20,
@@ -5268,9 +5271,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     child: CircularProgressIndicator(color: Color(0xFF10B981)),
                   )
                 : SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.symmetric(
                       horizontal: constraints.maxWidth < 600 ? 16 : 24,
                       vertical: 16,

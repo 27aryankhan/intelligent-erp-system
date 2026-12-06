@@ -149,7 +149,7 @@ class FrostedGlassAppBar extends StatelessWidget implements PreferredSizeWidget 
               ? Center(
                   child: LiquidGlassPill(
                     borderRadius: 20,
-                    enableBlur: true,
+                    enableBlur: false,
                     padding: EdgeInsets.zero,
                     onTap: () => Navigator.of(context).maybePop(),
                     child: const SizedBox(
@@ -220,7 +220,7 @@ class FrostedAppBarAction extends StatelessWidget {
           message: tooltip,
           child: LiquidGlassPill(
             borderRadius: 20,
-            enableBlur: true,
+            enableBlur: false,
             padding: EdgeInsets.zero,
             accentColor: isDestructive ? const Color(0xFFEF4444) : null,
             onTap: onPressed,
@@ -337,8 +337,8 @@ class GlassContainer extends StatelessWidget {
     this.alignment,
     this.gradientColors,
     this.clipBehavior = Clip.antiAlias,
-    this.enableBlur = true,
-    this.blurSigma = 24.0,
+    this.enableBlur = false,
+    this.blurSigma = 16.0,
   });
 
   @override
@@ -448,18 +448,20 @@ class GlassContainer extends StatelessWidget {
       height: height,
       decoration: BoxDecoration(
         borderRadius: rradius,
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x40000000), // black 25%
-            blurRadius: 22,
-            offset: Offset(0, 7),
-          ),
-          BoxShadow(
-            color: Color(0x14000000), // black 8%
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
+        boxShadow: enableBlur
+            ? const [
+                BoxShadow(
+                  color: Color(0x40000000), // black 25%
+                  blurRadius: 22,
+                  offset: Offset(0, 7),
+                ),
+                BoxShadow(
+                  color: Color(0x14000000), // black 8%
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ]
+            : null,
       ),
       child: ClipRRect(
         borderRadius: rradius,
@@ -1041,10 +1043,7 @@ class LiquidGlassCircleButton extends StatelessWidget {
       child: ClipRRect(
         borderRadius: rradius,
         clipBehavior: Clip.antiAlias,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: glassLens,
-        ),
+        child: glassLens,
       ),
     );
   }

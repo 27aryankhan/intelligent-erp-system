@@ -122,9 +122,7 @@ class _StudentBacklogsScreenState extends State<StudentBacklogsScreen> {
                 : ListView(
                     cacheExtent: 500,
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
+                    physics: const AlwaysScrollableScrollPhysics(),
                     children: [
                       if (count == 0)
                         GlassContainer(
@@ -439,9 +437,7 @@ class _StudentFeeDetailsScreenState extends State<StudentFeeDetailsScreen> {
                 : ListView(
                     cacheExtent: 500,
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
+                    physics: const AlwaysScrollableScrollPhysics(),
                     children: [
                       // Total Balance Hero Card
                       GlassContainer(
@@ -1354,9 +1350,7 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
     }
     return ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: [
                   // Profile Header Hero with One UI Frosted Glass
                   GlassContainer(
@@ -1783,9 +1777,7 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
             : ListView(
                 cacheExtent: 500,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: [
                   // Day Selector Pills
                   SingleChildScrollView(
@@ -2425,9 +2417,7 @@ class _StudentAcademicRegisterScreenState
                     ),
                   )
                 : CustomScrollView(
-                    physics: const BouncingScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
+                    physics: const AlwaysScrollableScrollPhysics(),
                     cacheExtent: 600,
                     slivers: [
                       SliverPadding(
@@ -3251,9 +3241,7 @@ class _StudentSpfBandScreenState extends State<StudentSpfBandScreen> {
                               horizontal: 16,
                               vertical: 20,
                             ),
-                            physics: const BouncingScrollPhysics(
-                              parent: AlwaysScrollableScrollPhysics(),
-                            ),
+                            physics: const AlwaysScrollableScrollPhysics(),
                             children: [
                               // 1. Student Info Header Card
                               GlassContainer(
