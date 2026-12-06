@@ -16,7 +16,7 @@
 
 ## Overview
 
-**Intelligent ERP** is a Flutter application backed by a Node.js/Express gateway that connects directly to HITAM's WebPros ERP and `hitamexams.org` portals. It delivers real-time academic tracking, background attendance notifications, exam portal access, AI academic assistance, and automatic over-the-air (OTA) APK updates in a dark OLED glassmorphism interface.
+**Intelligent ERP** is a Flutter application backed by a Node.js/Express gateway that connects directly to HITAM's WebPros ERP and `hitamexams.org` portals. It delivers real-time academic tracking, background attendance notifications, exam portal access, and AI academic assistance in a dark OLED glassmorphism interface.
 
 ---
 
@@ -36,15 +36,13 @@
   - **Profile**: Personal bio-data, academic info, and genuine student avatar loading.
 - **HITAM Exam Portal**: Integrated `hitamexams.org` workflows for exam fees, hall tickets, results, and circulars with an animated `ChalkflowGeometry` canvas backdrop.
 
-### Background Sync, Alerts & OTA Updates
+### Background Sync & Smart Alerts
 - **Closed-App Background Sync**: Uses Android `workmanager` (`BackgroundService`) to periodically check WebPros attendance, evaluate `< 75%` shortage warnings, and sync timetable alarms.
 - **Local Notifications**: Scheduled and immediate alerts (`NotificationService`) for attendance changes, fee reminders, active periods, and evening summaries.
-- **Mandatory In-App Updater**: `UpdateService` verifies `version.json` against GitHub Raw / backend `/api/update` and downloads & launches the signed release APK from GitHub Releases.
 
 ### Backend API Gateway & AI Advisor
-- Express 5 server (`backend/server.js`) with `helmet`, `cors`, `morgan`, and express rate limiting.
-- Supabase PostgreSQL integration (`@supabase/supabase-js`) with local in-memory fallback.
-- Role-based API routes (`/api/auth`, `/api/student`, `/api/faculty`, `/api/parent`, `/api/admin`), notifications, announcements, AI chat (`/api/ai/chat`), and update endpoints (`/version.json`, `/api/update`).
+- Express 5 server (`backend/server.js`) with `helmet`, `cors`, `morgan`, rate limiting, and an in-memory data store.
+- Role-based API routes (`/api/auth`, `/api/student`, `/api/faculty`, `/api/parent`, `/api/admin`), notifications, announcements, and AI chat (`/api/ai/chat`).
 
 ---
 
@@ -67,7 +65,7 @@
 │   │   ├── hitam_exam_service.dart      # Exam portal API/scraper service
 │   │   ├── hitam_scraper_service.dart   # WebPros HTML parsers & live streams
 │   │   ├── notification_service.dart    # Local notifications & exact alarms
-│   │   └── update_service.dart          # OTA GitHub/backend update downloader & installer
+│   │   └── update_service.dart          # App version checker and APK installer
 │   ├── widgets/
 │   │   ├── animated_rays.dart           # Update overlay shader/canvas rays
 │   │   ├── blinking_squares.dart        # Decorative grid widget
@@ -80,7 +78,7 @@
 │   └── main.dart                        # App entry point, AuthGate & Dashboards
 ├── backend/
 │   ├── src/
-│   │   ├── config/                      # Supabase client config
+│   │   ├── config/                      # Server configuration
 │   │   ├── controllers/                 # Route handlers (auth, student, notifications, update, AI)
 │   │   ├── middleware/                  # Rate limiters & request middleware
 │   │   ├── routes/                      # Express API routes
@@ -93,7 +91,7 @@
 ├── sync_hitam.py                        # Python CLI script for WebPros attendance/marks/fees sync
 ├── package.json                         # Root helper scripts (test, analyze, macOS, APK)
 ├── pubspec.yaml                         # Flutter dependencies & app version
-└── version.json                         # GitHub-hosted OTA update manifest
+└── version.json                         # Release version manifest
 ```
 
 ---
