@@ -98,43 +98,6 @@
 
 ---
 
-## Getting Started
-
-### Prerequisites
-- **Flutter SDK**: `3.47.6` (`stable` channel, Dart `^3.13.0`)
-- **Java**: JDK 17 (for Android Gradle builds)
-- **Node.js**: v18+ (for the Express backend and root npm scripts)
-- **Python 3** *(optional)*: `requests`, `beautifulsoup4`, `cryptography` (for `sync_hitam.py`)
-
-### 1. Run the Flutter App
-
-```bash
-# Install Dart/Flutter dependencies
-flutter pub get
-
-# Run on a connected device or emulator
-flutter run
-
-# macOS quick launch / rebuild helpers
-npm run open:macos
-npm run reopen:macos
-```
-
-### 2. Run the Backend API Gateway *(Optional — app defaults to `https://hitamerp.onrender.com`)*
-
-```bash
-cd backend
-cp .env.example .env
-# Fill in SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY in .env
-
-npm install
-npm run dev    # Watch mode on port 5050
-# or
-npm start
-```
-
----
-
 ## Testing & Code Quality
 
 ```bash
@@ -156,12 +119,6 @@ The release APK is built strictly for **physical Android devices** (`armeabi-v7a
 
 ```bash
 flutter build apk --release --target-platform android-arm,android-arm64 --split-debug-info=build/symbols
-```
-
-Or using the root npm script (also copies `app-release.apk` to `~/Desktop/Intelligent.ERP.apk`):
-
-```bash
-npm run build:apk
 ```
 
 ---
