@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'chalkflow_geometry.dart';
 export 'chalkflow_geometry.dart';
 
 // ============================================================================
