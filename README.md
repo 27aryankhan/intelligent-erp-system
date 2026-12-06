@@ -6,7 +6,6 @@
 
 **Cross-platform ERP client and API gateway for Hyderabad Institute of Technology and Management (HITAM)**
 
-[![CI/CD Pipeline](https://github.com/27aryankhan/intelligent-erp-system/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/27aryankhan/intelligent-erp-system/actions/workflows/ci-cd.yml)
 [![Latest Release](https://img.shields.io/github/v/release/27aryankhan/intelligent-erp-system?label=Release&color=10B981)](https://github.com/27aryankhan/intelligent-erp-system/releases/latest)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.6-02569B?logo=flutter)](https://flutter.dev)
 [![Android APK](https://img.shields.io/badge/Android-API%2024%2B%20(arm%20%7C%20arm64)-3DDC84?logo=android)](https://github.com/27aryankhan/intelligent-erp-system/releases/latest/download/Intelligent.ERP.apk)
@@ -91,7 +90,6 @@
 │   └── version.json                     # Backend-served update metadata
 ├── android/                             # Android project & release signing config
 ├── test/                                # Flutter unit & widget tests
-├── .github/workflows/ci-cd.yml          # CI checks, APK build & GitHub Release workflow
 ├── sync_hitam.py                        # Python CLI script for WebPros attendance/marks/fees sync
 ├── package.json                         # Root helper scripts (test, analyze, macOS, APK)
 ├── pubspec.yaml                         # Flutter dependencies & app version
@@ -140,7 +138,7 @@ npm start
 ## Testing & Code Quality
 
 ```bash
-# Flutter static analysis (warnings fail CI)
+# Flutter static analysis & lint checks
 npm run analyze
 
 # Flutter unit & widget test suite
@@ -165,15 +163,6 @@ Or using the root npm script (also copies `app-release.apk` to `~/Desktop/Intell
 ```bash
 npm run build:apk
 ```
-
----
-
-## CI/CD & Automated GitHub Releases
-
-The workflow in [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on every push/PR to `main` and on `v*` tags:
-1. **`test-and-analyze`**: Runs `node --check backend/server.js`, `flutter pub get`, `flutter analyze --no-fatal-infos`, and `flutter test` on pinned Flutter `3.47.6`.
-2. **`build-apk`**: Builds the `android-arm,android-arm64` release APK (`Intelligent.ERP.apk`) and uploads it as a workflow artifact.
-3. **`publish-release`**: Automatically publishes `Intelligent.ERP.apk` to the GitHub Release when a `v*` tag is pushed (or via `workflow_dispatch`), serving live OTA updates via [`version.json`](version.json).
 
 ---
 
