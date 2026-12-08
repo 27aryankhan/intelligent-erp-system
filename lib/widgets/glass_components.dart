@@ -139,7 +139,7 @@ class FrostedGlassAppBar extends StatelessWidget implements PreferredSizeWidget 
     final canPop = Navigator.canPop(context);
 
     return AppBar(
-      backgroundColor: Colors.black.withValues(alpha: 0.55),
+      backgroundColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: centerTitle,
@@ -169,10 +169,22 @@ class FrostedGlassAppBar extends StatelessWidget implements PreferredSizeWidget 
                   ),
                 )
               : null),
-      flexibleSpace: ClipRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(color: Colors.black.withValues(alpha: 0.45)),
+      flexibleSpace: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xEE05070C),
+              Color(0xD605070C),
+            ],
+          ),
+          border: Border(
+            bottom: BorderSide(
+              color: Colors.white.withValues(alpha: 0.08),
+              width: 0.6,
+            ),
+          ),
         ),
       ),
       title: titleWidget ??
@@ -615,24 +627,26 @@ class LiquidGlassPillPainter extends CustomPainter {
       canvas.drawRRect(capRRect, domePaint);
     }
 
-    // 2. 3D Bottom Inner Shadow (Volumetric Glass Thickness & Recessed Optics)
-    final bottomShadowRRect = rrect.deflate(1.0);
-    if (bottomShadowRRect.width > 0 && bottomShadowRRect.height > 0) {
-      final bottomShadowPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = isCompact ? 0.75 : 1.5
-        ..shader = ui.Gradient.linear(
-          Offset(0, size.height * 0.50),
-          Offset(0, size.height),
-          [
-            Colors.transparent,
-            Colors.black.withValues(alpha: isCompact ? 0.16 : (isSubtle ? 0.20 : 0.28)),
-          ],
-        );
-      canvas.save();
-      canvas.clipRRect(rrect);
-      canvas.drawRRect(bottomShadowRRect, bottomShadowPaint);
-      canvas.restore();
+    // 2. 3D Bottom Inner Shadow (skipped on compact/subtle metadata pills to save clip+shader passes)
+    if (!isCompact && !isSubtle) {
+      final bottomShadowRRect = rrect.deflate(1.0);
+      if (bottomShadowRRect.width > 0 && bottomShadowRRect.height > 0) {
+        final bottomShadowPaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..shader = ui.Gradient.linear(
+            Offset(0, size.height * 0.50),
+            Offset(0, size.height),
+            [
+              Colors.transparent,
+              Colors.black.withValues(alpha: 0.28),
+            ],
+          );
+        canvas.save();
+        canvas.clipRRect(rrect);
+        canvas.drawRRect(bottomShadowRRect, bottomShadowPaint);
+        canvas.restore();
+      }
     }
 
     // 3. Outer Optical Glass Perimeter Rim (Delicate Luminous Hairline Rim)
@@ -666,7 +680,7 @@ class LiquidGlassPillPainter extends CustomPainter {
     canvas.drawRRect(strokeRRect, rimPaint);
 
     // 4. Inner Liquid Meniscus Ring
-    if (!isCompact) {
+    if (!isCompact && !isSubtle) {
       final innerRRect = rrect.deflate(1.4);
       if (innerRRect.width > 0 && innerRRect.height > 0) {
         final innerPaint = Paint()
@@ -676,9 +690,9 @@ class LiquidGlassPillPainter extends CustomPainter {
             Offset.zero,
             Offset(0, size.height),
             [
-              Colors.white.withValues(alpha: isSelected ? 0.22 : (isSubtle ? 0.10 : 0.14)),
+              Colors.white.withValues(alpha: isSelected ? 0.22 : 0.14),
               Colors.white.withValues(alpha: 0.02),
-              Colors.white.withValues(alpha: isSubtle ? 0.04 : 0.08),
+              Colors.white.withValues(alpha: 0.08),
             ],
             const [0.0, 0.50, 1.0],
           );
@@ -687,7 +701,7 @@ class LiquidGlassPillPainter extends CustomPainter {
     }
 
     // 5. Top Specular Glare Arc (Natural curved liquid meniscus sheen, not metallic chrome)
-    if (hasTopGlare && size.width > 14) {
+    if (hasTopGlare && size.width > 14 && !isSubtle) {
       final glarePath = Path();
       final arcInset = isCompact ? 1.2 : 1.6;
       final cornerRadius = math.max(1.0, r - arcInset);
@@ -747,7 +761,7 @@ class LiquidGlassPillPainter extends CustomPainter {
     }
 
     // 6. Bottom Caustic Ground Bounce
-    if (!isCompact && size.width > 16 && size.height > 12) {
+    if (!isCompact && !isSubtle && size.width > 16 && size.height > 12) {
       final bottomPath = Path();
       final bottomY = size.height - 1.2;
       final startX = math.max(r * 0.7, size.width * 0.20);
@@ -885,46 +899,32 @@ class LiquidGlassPill extends StatelessWidget {
       );
     }
 
-    Widget pill = Container(
+    Widget pill = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: rradius,
         boxShadow: isSubtle
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.22),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
-                ),
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  blurRadius: 4,
-                  offset: const Offset(0, -1),
-                ),
-              ]
+            ? null
             : [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  blurRadius: 6,
-                  offset: const Offset(0, 1),
+                  color: Colors.black.withValues(alpha: 0.24),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
                 ),
               ],
       ),
-      child: ClipRRect(
-        borderRadius: rradius,
-        clipBehavior: Clip.antiAlias,
-        child: glassSurface,
-      ),
+      child: enableBlur || onTap != null
+          ? ClipRRect(
+              borderRadius: rradius,
+              clipBehavior: Clip.antiAlias,
+              child: glassSurface,
+            )
+          : glassSurface,
     );
 
     if (margin != null) {
       pill = Padding(padding: margin!, child: pill);
     }
-    return RepaintBoundary(child: pill);
+    return pill;
   }
 }
 

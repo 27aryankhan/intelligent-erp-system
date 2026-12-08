@@ -1037,7 +1037,6 @@ class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
               thumbVisibility: widget.info.releaseNotes.length > 3,
               radius: const Radius.circular(4),
               child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

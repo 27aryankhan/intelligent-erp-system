@@ -22,6 +22,21 @@ import 'widgets/matrix_rain.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
+/// Unified native scroll behavior supporting touch, trackpad, mouse drag, and stylus
+/// with platform-native momentum physics across Android, iOS, and macOS.
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
+      };
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ApiConfig.init();
@@ -116,6 +131,7 @@ class _IntelligentERPState extends State<IntelligentERP>
       navigatorKey: appNavigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'Intelligent ERP',
+      scrollBehavior: const AppScrollBehavior(),
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: Colors.black,
@@ -586,9 +602,25 @@ class _LoginPageState extends State<LoginPage> {
         }
       }
 
-      // If invalid credentials on WebPros - Display prominent inline banner
+      // If invalid credentials or connection/redirect error on WebPros - Display exact reason
+      final String? authError = authService.lastErrorMessage;
+      final String displayError;
+      if (authError != null && authError.isNotEmpty) {
+        final lowerErr = authError.toLowerCase();
+        if (lowerErr.contains('invalid password') ||
+            lowerErr.contains('invalid roll') ||
+            lowerErr.contains('invalid user')) {
+          displayError =
+              'Invalid credentials. Please verify your Roll Number and Password. ($authError)';
+        } else {
+          displayError = authError;
+        }
+      } else {
+        displayError =
+            'Invalid credentials. Please verify your Roll Number and Password.';
+      }
       setState(() {
-        _errorMessage = 'Invalid credentials. Please verify your Roll Number and Password.';
+        _errorMessage = displayError;
         _isLoading = false;
       });
     } catch (e) {
@@ -1883,13 +1915,25 @@ class _StudentDashboardState extends State<StudentDashboard> {
       backgroundColor: Colors.black,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: Colors.black.withValues(alpha: 0.70),
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        flexibleSpace: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(color: Colors.transparent),
+        flexibleSpace: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0xF005070C),
+                Color(0xDA05070C),
+              ],
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: Colors.white.withValues(alpha: 0.08),
+                width: 0.6,
+              ),
+            ),
           ),
         ),
         title: const FittedBox(
@@ -1968,7 +2012,7 @@ class _StudentDashboardState extends State<StudentDashboard> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // 1. STUDENT PIXEL RUN GAME HERO CARD (Frosted Glass Container)
+                              // 1. STUDENT HERO CARD (Frosted Glass Container)
                               _buildFrostedHeroCard(context),
 
                               const SizedBox(height: 14),
@@ -3870,51 +3914,6 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
     );
   }
 
-  Widget _buildSubjectGrid() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final bool isDesktop = constraints.maxWidth >= 720;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Subject-wise Attendance Breakdown',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (isDesktop) ...[
-              // 2-column grid for desktop
-              for (int i = 0; i < subjects.length; i += 2) ...[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: _buildSubjectCard(subjects[i])),
-                    const SizedBox(width: 14),
-                    if (i + 1 < subjects.length)
-                      Expanded(child: _buildSubjectCard(subjects[i + 1]))
-                    else
-                      const Spacer(),
-                  ],
-                ),
-                const SizedBox(height: 12),
-              ],
-            ] else ...[
-              // 1-column list for mobile/narrow
-              for (var s in subjects) ...[
-                _buildSubjectCard(s),
-                const SizedBox(height: 12),
-              ],
-            ],
-          ],
-        );
-      },
-    );
-  }
-
   Widget _buildActionBar() {
     Widget buildBtn({
       required VoidCallback onPressed,
@@ -4084,38 +4083,119 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
                       backgroundColor: Colors.transparent,
                       elevation: 0,
                       onRefresh: fetchAttendanceData,
-                      child: SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                          vertical: 20,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildStudentHeroCard(),
-                            const SizedBox(height: 20),
-                            GithubAttendanceHeatmap(
-                              academicRegister: HitamScraperService()
-                                  .latestAcademicRegister,
-                              overallAttendance: overallAttendance,
-                              totalClasses: totalClasses,
-                              attendedClasses: attendedClasses,
-                              subjects: subjects,
-                            ),
-                            const SizedBox(height: 20),
-                            _buildKpiSection(),
-                            const SizedBox(height: 20),
-                            _buildOverallProgressCard(),
-                            const SizedBox(height: 24),
-                            _buildActionBar(),
-                            const SizedBox(height: 24),
-                            _buildSubjectGrid(),
-                            const SizedBox(height: 28),
-                            _buildRegulationsCard(),
-                            const SizedBox(height: 48),
-                          ],
-                        ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final bool isDesktop = constraints.maxWidth >= 720;
+                          final int rowCount = isDesktop
+                              ? (subjects.length / 2).ceil()
+                              : subjects.length;
+
+                          return CustomScrollView(
+                            cacheExtent: 700,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            slivers: [
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  20,
+                                  horizontalPadding,
+                                  0,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _buildStudentHeroCard(),
+                                      const SizedBox(height: 20),
+                                      RepaintBoundary(
+                                        child: GithubAttendanceHeatmap(
+                                          academicRegister:
+                                              HitamScraperService()
+                                                  .latestAcademicRegister,
+                                          overallAttendance: overallAttendance,
+                                          totalClasses: totalClasses,
+                                          attendedClasses: attendedClasses,
+                                          subjects: subjects,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 20),
+                                      _buildKpiSection(),
+                                      const SizedBox(height: 20),
+                                      _buildOverallProgressCard(),
+                                      const SizedBox(height: 24),
+                                      _buildActionBar(),
+                                      const SizedBox(height: 24),
+                                      const Text(
+                                        'Subject-wise Attendance Breakdown',
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              SliverPadding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: horizontalPadding,
+                                ),
+                                sliver: SliverList(
+                                  delegate: SliverChildBuilderDelegate(
+                                    (context, index) {
+                                      if (!isDesktop) {
+                                        return Padding(
+                                          padding:
+                                              const EdgeInsets.only(bottom: 12),
+                                          child: _buildSubjectCard(
+                                              subjects[index]),
+                                        );
+                                      }
+                                      final int firstIdx = index * 2;
+                                      return Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 12),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(
+                                              child: _buildSubjectCard(
+                                                  subjects[firstIdx]),
+                                            ),
+                                            const SizedBox(width: 14),
+                                            if (firstIdx + 1 < subjects.length)
+                                              Expanded(
+                                                child: _buildSubjectCard(
+                                                    subjects[firstIdx + 1]),
+                                              )
+                                            else
+                                              const Spacer(),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                    childCount: rowCount,
+                                  ),
+                                ),
+                              ),
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  16,
+                                  horizontalPadding,
+                                  48,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: _buildRegulationsCard(),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -5071,7 +5151,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
       child: Row(
         children: categories.map((cat) {
           final isSelected = selectedFilter == cat;
@@ -5270,44 +5349,88 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ? const Center(
                     child: CircularProgressIndicator(color: Color(0xFF10B981)),
                   )
-                : SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: constraints.maxWidth < 600 ? 16 : 24,
-                      vertical: 16,
-                    ),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1100),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildFilterStrip(),
-                            const SizedBox(height: 16),
-                            if (filtered.isEmpty)
-                              _buildEmptyState()
-                            else if (isWide)
-                              Wrap(
-                                spacing: 14,
-                                runSpacing: 14,
-                                children: filtered.map((item) {
-                                  return SizedBox(
-                                    width: (constraints.maxWidth - 48 - 14) / 2,
-                                    child: _buildNotificationCard(item),
-                                  );
-                                }).toList(),
-                              )
-                            else
-                              Column(
-                                children: filtered.map((item) {
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 12),
-                                    child: _buildNotificationCard(item),
-                                  );
-                                }).toList(),
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1100),
+                      child: CustomScrollView(
+                        cacheExtent: 700,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsets.fromLTRB(
+                              constraints.maxWidth < 600 ? 16 : 24,
+                              16,
+                              constraints.maxWidth < 600 ? 16 : 24,
+                              16,
+                            ),
+                            sliver: SliverToBoxAdapter(
+                              child: _buildFilterStrip(),
+                            ),
+                          ),
+                          if (filtered.isEmpty)
+                            SliverPadding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal:
+                                    constraints.maxWidth < 600 ? 16 : 24,
                               ),
-                          ],
-                        ),
+                              sliver: SliverToBoxAdapter(
+                                child: _buildEmptyState(),
+                              ),
+                            )
+                          else if (isWide)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, rowIdx) {
+                                    final int firstIdx = rowIdx * 2;
+                                    return Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 14),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: _buildNotificationCard(
+                                                filtered[firstIdx]),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          if (firstIdx + 1 < filtered.length)
+                                            Expanded(
+                                              child: _buildNotificationCard(
+                                                  filtered[firstIdx + 1]),
+                                            )
+                                          else
+                                            const Spacer(),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                  childCount: (filtered.length / 2).ceil(),
+                                ),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                constraints.maxWidth < 600 ? 16 : 24,
+                                0,
+                                constraints.maxWidth < 600 ? 16 : 24,
+                                24,
+                              ),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _buildNotificationCard(
+                                        filtered[index]),
+                                  ),
+                                  childCount: filtered.length,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -7024,20 +7147,17 @@ class _FacultyClassSelectionScreenState extends State<FacultyClassSelectionScree
                       ),
                     ),
 
-                    // 2. GLASSMORPHIC FROSTED BLUR
+                    // 2. TRANSLUCENT GLASS SURFACE
                     Positioned.fill(
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                Colors.white.withValues(alpha: 0.06),
-                                Colors.white.withValues(alpha: 0.02),
-                              ],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Colors.white.withValues(alpha: 0.06),
+                              Colors.white.withValues(alpha: 0.02),
+                            ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
                           ),
                         ),
                       ),
@@ -7819,20 +7939,17 @@ class _FacultyDashboardState extends State<FacultyDashboard> {
                                 ),
                               ),
 
-                              // 2. GLASSMORPHIC FROSTED BLUR
+                              // 2. TRANSLUCENT GLASS SURFACE
                               Positioned.fill(
-                                child: BackdropFilter(
-                                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Colors.white.withValues(alpha: 0.06),
-                                          Colors.white.withValues(alpha: 0.02),
-                                        ],
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [
+                                        Colors.white.withValues(alpha: 0.06),
+                                        Colors.white.withValues(alpha: 0.02),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
                                     ),
                                   ),
                                 ),
@@ -8997,73 +9114,89 @@ class _FacultyAssignmentsScreenState extends State<FacultyAssignmentsScreen> {
                   color: const Color(0xFF10B981),
                   backgroundColor: Colors.transparent,
                   elevation: 0,
-                  child: SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(20),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1100),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // 1. HERO BANNER
-                            _buildHeroBanner(),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1100),
+                      child: CustomScrollView(
+                        cacheExtent: 700,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                            sliver: SliverToBoxAdapter(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // 1. HERO BANNER
+                                  _buildHeroBanner(),
 
-                            const SizedBox(height: 20),
+                                  const SizedBox(height: 20),
 
-                            // 2. METRIC STRIP
-                            _buildMetricStrip(),
+                                  // 2. METRIC STRIP
+                                  _buildMetricStrip(),
 
-                            const SizedBox(height: 20),
+                                  const SizedBox(height: 20),
 
-                            // 3. SEARCH & FILTER CONTROLS
-                            _buildFilterBar(),
-
-                            const SizedBox(height: 20),
-
-                            // 4. ASSIGNMENT CARDS LIST
-                            if (filteredAssignments.isEmpty)
-                              Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 48.0),
-                                  child: Column(
-                                    children: [
-                                      Icon(Icons.assignment_outlined,
-                                          size: 56, color: Colors.grey.shade400),
-                                      const SizedBox(height: 12),
-                                      Text('No assignments matching "$searchQuery"',
-                                          style: TextStyle(
-                                              fontSize: 16,
-                                              color: Colors.grey.shade600,
-                                              fontWeight: FontWeight.w600)),
-                                      const SizedBox(height: 12),
-                                      ElevatedButton.icon(
-                                        onPressed: () => _showCreateAssignmentDialog(context),
-                                        icon: const Icon(Icons.add, size: 16),
-                                        label: const Text('Post New Assignment'),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFF0284C7),
-                                          foregroundColor: Colors.white,
+                                  // 3. SEARCH & FILTER CONTROLS
+                                  _buildFilterBar(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (filteredAssignments.isEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 36),
+                              sliver: SliverToBoxAdapter(
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 48.0),
+                                    child: Column(
+                                      children: [
+                                        Icon(Icons.assignment_outlined,
+                                            size: 56,
+                                            color: Colors.grey.shade400),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                            'No assignments matching "$searchQuery"',
+                                            style: TextStyle(
+                                                fontSize: 16,
+                                                color: Colors.grey.shade600,
+                                                fontWeight: FontWeight.w600)),
+                                        const SizedBox(height: 12),
+                                        ElevatedButton.icon(
+                                          onPressed: () =>
+                                              _showCreateAssignmentDialog(
+                                                  context),
+                                          icon: const Icon(Icons.add, size: 16),
+                                          label:
+                                              const Text('Post New Assignment'),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor:
+                                                const Color(0xFF0284C7),
+                                            foregroundColor: Colors.white,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              )
-                            else
-                              ListView.separated(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 36),
+                              sliver: SliverList.separated(
                                 itemCount: filteredAssignments.length,
-                                separatorBuilder: (_, __) => const SizedBox(height: 16),
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 16),
                                 itemBuilder: (context, index) {
                                   final asg = filteredAssignments[index];
                                   return _buildFacultyAssignmentCard(asg);
                                 },
                               ),
-                            const SizedBox(height: 36),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -10777,11 +10910,15 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
           ? const Center(
               child: CircularProgressIndicator(color: Color(0xFF38BDF8)),
             )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+          : CustomScrollView(
+              cacheExtent: 700,
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                   // 0. QUICK CLASS & SECTION SELECTOR BAR
                   Container(
                     margin: const EdgeInsets.only(bottom: 14),
@@ -11231,33 +11368,42 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
                   ),
 
                   const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ),
 
-                  // 4. STUDENT ATTENDANCE ROSTER LIST
-                  if (filteredStudents.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(36),
-                      alignment: Alignment.center,
-                      child: Column(
-                        children: [
-                          const Icon(Icons.people_alt_outlined,
-                              size: 48, color: Colors.white24),
-                          const SizedBox(height: 12),
-                          Text(
-                            searchQuery.isNotEmpty
-                                ? 'No student matched "$searchQuery"'
-                                : 'No students found in this category.',
-                            style: const TextStyle(
-                                color: Colors.white60, fontSize: 14),
-                          ),
-                        ],
+          // 4. STUDENT ATTENDANCE ROSTER LIST
+          if (filteredStudents.isEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverToBoxAdapter(
+                child: Container(
+                  padding: const EdgeInsets.all(36),
+                  alignment: Alignment.center,
+                  child: Column(
+                    children: [
+                      const Icon(Icons.people_alt_outlined,
+                          size: 48, color: Colors.white24),
+                      const SizedBox(height: 12),
+                      Text(
+                        searchQuery.isNotEmpty
+                            ? 'No student matched "$searchQuery"'
+                            : 'No students found in this category.',
+                        style: const TextStyle(
+                            color: Colors.white60, fontSize: 14),
                       ),
-                    )
-                  else
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: filteredStudents.length,
-                      itemBuilder: (context, index) {
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverList.builder(
+                itemCount: filteredStudents.length,
+                itemBuilder: (context, index) {
                         final student = filteredStudents[index];
                         final bool isPresent = student['status'] == 'Present';
                         final double termAttendance =
@@ -11567,8 +11713,8 @@ class _FacultyAttendanceScreenState extends State<FacultyAttendanceScreen> {
                         );
                       },
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
     );
   }

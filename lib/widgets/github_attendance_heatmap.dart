@@ -700,7 +700,6 @@ class _GithubAttendanceHeatmapState extends State<GithubAttendanceHeatmap> {
               return SingleChildScrollView(
                 controller: _scrollController,
                 scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.only(bottom: 6),
                 child: gridContent,
               );

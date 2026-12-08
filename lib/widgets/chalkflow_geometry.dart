@@ -909,6 +909,8 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final Stopwatch _stopwatch = Stopwatch();
+  final ValueNotifier<int> _repaintNotifier = ValueNotifier<int>(0);
+  final math.Random _rng = math.Random();
 
   _Field? _field;
   final Map<int, _ActiveRewrite> _active = {};
@@ -931,6 +933,7 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
   void dispose() {
     _ticker.dispose();
     _stopwatch.stop();
+    _repaintNotifier.dispose();
     super.dispose();
   }
 
@@ -963,9 +966,8 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
     _spawnAcc += dtA;
     if (_spawnAcc >= spawnInt && _active.length < widget.rewrites && _field!.picks.isNotEmpty) {
       _spawnAcc = 0.0;
-      final rng = math.Random();
       for (int tries = 0; tries < 20; tries++) {
-        final idx = _field!.picks[rng.nextInt(_field!.picks.length)];
+        final idx = _field!.picks[_rng.nextInt(_field!.picks.length)];
         if (!_active.containsKey(idx)) {
           final it = _field!.items[idx];
           final k = (it.total / (11.0 * 70.0)).clamp(0.0, 1.0);
@@ -976,7 +978,7 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
       }
     }
 
-    setState(() {});
+    _repaintNotifier.value = _repaintNotifier.value + 1;
   }
 
   @override
@@ -988,11 +990,12 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
     return RepaintBoundary(
       child: CustomPaint(
         painter: _ChalkflowPainter(
+          repaint: _repaintNotifier,
           field: _field!,
           active: _active,
-          t: _t,
-          ox: _ox,
-          oy: _oy,
+          getT: () => _t,
+          getOx: () => _ox,
+          getOy: () => _oy,
           scale: widget.scale,
           backgroundColor: widget.backgroundColor,
           inkColor: widget.inkColor,
@@ -1010,29 +1013,54 @@ class _ChalkflowGeometryState extends State<ChalkflowGeometry>
 class _ChalkflowPainter extends CustomPainter {
   final _Field field;
   final Map<int, _ActiveRewrite> active;
-  final double t;
-  final double ox;
-  final double oy;
+  final double Function() getT;
+  final double Function() getOx;
+  final double Function() getOy;
   final double scale;
   final Color backgroundColor;
   final Color inkColor;
   final double inkOpacity;
+  final Paint _basePaint;
+  final Paint _rewritePaint;
+  final Paint _fadePaint;
+  final ui.Path _strokePath = ui.Path();
 
   _ChalkflowPainter({
+    required Listenable repaint,
     required this.field,
     required this.active,
-    required this.t,
-    required this.ox,
-    required this.oy,
+    required this.getT,
+    required this.getOx,
+    required this.getOy,
     required this.scale,
     required this.backgroundColor,
     required this.inkColor,
     required this.inkOpacity,
-  });
+  })  : _basePaint = Paint()
+          ..color = inkColor.withValues(alpha: inkOpacity.clamp(0.0, 1.0))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+        _rewritePaint = Paint()
+          ..color = Colors.white.withValues(alpha: math.min(1.0, inkOpacity * 1.5))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.35
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+        _fadePaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round,
+        super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
+
+    final t = getT();
+    final ox = getOx();
+    final oy = getOy();
 
     // 1. OLED Black background
     canvas.drawColor(backgroundColor, BlendMode.src);
@@ -1043,20 +1071,6 @@ class _ChalkflowPainter extends CustomPainter {
 
     canvas.save();
     canvas.scale(u, u);
-
-    final basePaint = Paint()
-      ..color = inkColor.withValues(alpha: inkOpacity.clamp(0.0, 1.0))
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final rewritePaint = Paint()
-      ..color = Colors.white.withValues(alpha: math.min(1.0, inkOpacity * 1.5))
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.35
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
 
     const fade = 0.4;
     const blank = 0.3;
@@ -1078,19 +1092,15 @@ class _ChalkflowPainter extends CustomPainter {
 
           if (a == null) {
             // Resting state: full cached vector path
-            canvas.drawPath(it.path, basePaint);
+            canvas.drawPath(it.path, _basePaint);
           } else {
             // Rewrite state
             final e = t - a.t0;
             if (e < fade) {
               // Fade out
               final alpha = (1.0 - (e / fade) * (e / fade)) * inkOpacity;
-              final p = Paint()
-                ..color = inkColor.withValues(alpha: alpha.clamp(0.0, 1.0))
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.2
-                ..strokeCap = StrokeCap.round;
-              canvas.drawPath(it.path, p);
+              _fadePaint.color = inkColor.withValues(alpha: alpha.clamp(0.0, 1.0));
+              canvas.drawPath(it.path, _fadePaint);
             } else if (e >= fade + blank) {
               // Stroke-by-stroke rewrite
               final tw = e - fade - blank;
@@ -1102,11 +1112,11 @@ class _ChalkflowPainter extends CustomPainter {
                 final pts = it.s[s];
                 if (tw >= sk + dk) {
                   // Stroke is completed
-                  _drawStroke(canvas, pts, double.infinity, rewritePaint);
+                  _drawStroke(canvas, pts, double.infinity, _rewritePaint);
                 } else {
                   // Stroke currently being drawn
                   final pr = dk > 1e-6 ? _easeInOutCubic((tw - sk) / dk) : 1.0;
-                  _drawStroke(canvas, pts, it.lens[s] * pr, rewritePaint);
+                  _drawStroke(canvas, pts, it.lens[s] * pr, _rewritePaint);
                 }
               }
             }
@@ -1122,8 +1132,8 @@ class _ChalkflowPainter extends CustomPainter {
 
   void _drawStroke(Canvas canvas, List<double> pts, double maxLen, Paint paint) {
     if (pts.length < 4) return;
-    final path = ui.Path();
-    path.moveTo(pts[0], pts[1]);
+    _strokePath.reset();
+    _strokePath.moveTo(pts[0], pts[1]);
     double acc = 0.0;
 
     for (int q = 2; q < pts.length; q += 2) {
@@ -1133,13 +1143,13 @@ class _ChalkflowPainter extends CustomPainter {
 
       if (acc + d >= maxLen) {
         final ratio = d > 0 ? (maxLen - acc) / d : 0.0;
-        path.lineTo(x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio);
+        _strokePath.lineTo(x0 + (x1 - x0) * ratio, y0 + (y1 - y0) * ratio);
         break;
       }
-      path.lineTo(x1, y1);
+      _strokePath.lineTo(x1, y1);
       acc += d;
     }
-    canvas.drawPath(path, paint);
+    canvas.drawPath(_strokePath, paint);
   }
 
   double _easeInOutCubic(double t) {
@@ -1148,7 +1158,11 @@ class _ChalkflowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ChalkflowPainter oldDelegate) {
-    return true;
+    return oldDelegate.field != field ||
+        oldDelegate.scale != scale ||
+        oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.inkColor != inkColor ||
+        oldDelegate.inkOpacity != inkOpacity;
   }
 }
 

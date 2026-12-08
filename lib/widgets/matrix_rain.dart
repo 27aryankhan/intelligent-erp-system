@@ -54,9 +54,9 @@ class _MatrixRainState extends State<MatrixRain> {
   Timer? _timer;
   final math.Random _random = math.Random();
   final List<_MatrixColumn> _columns = [];
+  final ValueNotifier<int> _tickNotifier = ValueNotifier<int>(0);
   double _lastWidth = 0;
   double _lastHeight = 0;
-  int _tickCount = 0;
 
   @override
   void initState() {
@@ -77,9 +77,7 @@ class _MatrixRainState extends State<MatrixRain> {
     _timer = Timer.periodic(Duration(milliseconds: widget.speed), (_) {
       if (!mounted) return;
       _updateDrops();
-      setState(() {
-        _tickCount++;
-      });
+      _tickNotifier.value = _tickNotifier.value + 1;
     });
   }
 
@@ -141,6 +139,7 @@ class _MatrixRainState extends State<MatrixRain> {
   @override
   void dispose() {
     _timer?.cancel();
+    _tickNotifier.dispose();
     super.dispose();
   }
 
@@ -158,17 +157,20 @@ class _MatrixRainState extends State<MatrixRain> {
           _initColumns(w, h);
         }
 
-        return SizedBox(
-          width: w,
-          height: h,
-          child: CustomPaint(
-            painter: _MatrixRainPainter(
-              columns: _columns,
-              fontSize: widget.fontSize,
-              variant: widget.variant,
-              fixedColor: widget.fixedColor,
-              transparent: widget.transparent,
-              tickCount: _tickCount,
+        return RepaintBoundary(
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: CustomPaint(
+              painter: _MatrixRainPainter(
+                repaint: _tickNotifier,
+                columns: _columns,
+                fontSize: widget.fontSize,
+                variant: widget.variant,
+                fixedColor: widget.fixedColor,
+                transparent: widget.transparent,
+                getTickCount: () => _tickNotifier.value,
+              ),
             ),
           ),
         );
@@ -183,19 +185,21 @@ class _MatrixRainPainter extends CustomPainter {
   final String variant;
   final Color? fixedColor;
   final bool transparent;
-  final int tickCount;
+  final int Function() getTickCount;
 
   _MatrixRainPainter({
+    required Listenable repaint,
     required this.columns,
     required this.fontSize,
     required this.variant,
     required this.fixedColor,
     required this.transparent,
-    required this.tickCount,
-  });
+    required this.getTickCount,
+  }) : super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
+    final tickCount = getTickCount();
     // 1. Draw Background
     if (!transparent) {
       canvas.drawRect(
@@ -313,5 +317,10 @@ class _MatrixRainPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _MatrixRainPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _MatrixRainPainter oldDelegate) =>
+      oldDelegate.columns != columns ||
+      oldDelegate.fontSize != fontSize ||
+      oldDelegate.variant != variant ||
+      oldDelegate.fixedColor != fixedColor ||
+      oldDelegate.transparent != transparent;
 }

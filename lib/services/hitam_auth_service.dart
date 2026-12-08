@@ -18,6 +18,8 @@ class HitamAuthService {
   Map<String, String> sessionCookies = {};
   String? activeUserId;
   UserRole? activeRole;
+  String? lastErrorMessage;
+  bool lastErrorIsNetwork = false;
 
   /// Authenticates student, faculty, or parent with WebPros ERP
   Future<bool> login({
@@ -29,20 +31,36 @@ class HitamAuthService {
     sessionCookies.clear();
     activeUserId = null;
     activeRole = null;
+    lastErrorMessage = null;
+    lastErrorIsNetwork = false;
 
     final client = http.Client();
 
     try {
       // Step A: Harvest ASP.NET hidden tokens
-      final getResponse = await client.get(
-        Uri.parse(baseUrl),
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-      );
+      final getResponse = await client
+          .get(
+            Uri.parse(baseUrl),
+            headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              'Accept':
+                  'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
-      if (getResponse.statusCode != 200) return false;
+      if (getResponse.statusCode != 200) {
+        lastErrorIsNetwork = true;
+        lastErrorMessage =
+            'Portal returned HTTP ${getResponse.statusCode} on login page load.';
+        return false;
+      }
+
+      final getCookies = getResponse.headers['set-cookie'];
+      if (getCookies != null && getCookies.isNotEmpty) {
+        _saveCookies(getCookies);
+      }
 
       final document = html_parser.parse(getResponse.body);
       final viewState = document.querySelector('#__VIEWSTATE')?.attributes['value'] ?? '';
@@ -80,20 +98,29 @@ class HitamAuthService {
       }
 
       // Step D: Send POST with followRedirects: false to catch the 302 and Set-Cookie
+      final postHeaders = <String, String>{
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Referer': baseUrl,
+        'Origin': 'https://www.webprosindia.com',
+      };
+      if (sessionCookies.isNotEmpty) {
+        postHeaders['Cookie'] = cookieHeader;
+      }
+
       final request = http.Request('POST', Uri.parse(baseUrl))
         ..followRedirects = false
-        ..headers.addAll({
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Referer': baseUrl,
-          'Origin': 'https://www.webprosindia.com',
-        })
+        ..headers.addAll(postHeaders)
         ..bodyFields = payload;
 
-      final streamedResponse = await client.send(request);
+      final streamedResponse =
+          await client.send(request).timeout(const Duration(seconds: 20));
       final postResponse = await http.Response.fromStream(streamedResponse);
 
-      final location = postResponse.headers['location']?.toLowerCase() ?? '';
+      final rawLocation = postResponse.headers['location'] ?? '';
+      final location = rawLocation.toLowerCase();
+      final rawCookie = postResponse.headers['set-cookie'] ?? '';
 
       // Strict WebPros Authentication Check:
       // - Must return HTTP 302
@@ -113,12 +140,13 @@ class HitamAuthService {
           HitamScraperService().clearCache();
         }
         // Harvest cookies only on confirmed successful redirect
-        final rawCookie = postResponse.headers['set-cookie'];
-        if (rawCookie != null) {
+        if (rawCookie.isNotEmpty) {
           _saveCookies(rawCookie);
         }
         activeUserId = userId;
         activeRole = role;
+        lastErrorMessage = null;
+        lastErrorIsNetwork = false;
         // Store credentials for background sync
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -131,6 +159,21 @@ class HitamAuthService {
         return true;
       }
 
+      // Inspect why WebPros rejected or redirected unexpectedly
+      if (postResponse.statusCode == 302) {
+        lastErrorMessage =
+            'Portal redirected to "$rawLocation" instead of dashboard.';
+      } else {
+        final postDoc = html_parser.parse(postResponse.body);
+        final lblError = postDoc.querySelector('#lblError')?.text.trim() ?? '';
+        if (lblError.isNotEmpty) {
+          lastErrorMessage = lblError;
+        } else {
+          lastErrorMessage =
+              'Portal returned HTTP ${postResponse.statusCode} without logging in.';
+        }
+      }
+
       // Authentication rejected or invalid credentials
       sessionCookies.clear();
       activeUserId = null;
@@ -140,6 +183,8 @@ class HitamAuthService {
       sessionCookies.clear();
       activeUserId = null;
       activeRole = null;
+      lastErrorIsNetwork = true;
+      lastErrorMessage = 'Connection failed: $e';
       return false;
     } finally {
       client.close();
@@ -150,9 +195,13 @@ class HitamAuthService {
     final parts = rawCookies.split(',');
     for (var part in parts) {
       final cookie = part.split(';')[0].trim();
-      final keyValue = cookie.split('=');
-      if (keyValue.length == 2) {
-        sessionCookies[keyValue[0].trim()] = keyValue[1].trim();
+      final eqIndex = cookie.indexOf('=');
+      if (eqIndex > 0) {
+        final name = cookie.substring(0, eqIndex).trim();
+        final value = cookie.substring(eqIndex + 1).trim();
+        if (name.isNotEmpty) {
+          sessionCookies[name] = value;
+        }
       }
     }
   }

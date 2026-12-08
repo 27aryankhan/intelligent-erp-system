@@ -546,7 +546,6 @@ class _StudentFeeDetailsScreenState extends State<StudentFeeDetailsScreen> {
                         const SizedBox(height: 18),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
                           child: Row(
                             children: availableYears.map((year) {
                               final isSelected = year == _selectedYear;
@@ -1782,7 +1781,6 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
                   // Day Selector Pills
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
                     child: Row(
                       children: _days.map((day) {
                         final isSelected = day == _selectedDay;
@@ -1938,60 +1936,67 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
                     ),
                     GlassContainer(
                       padding: EdgeInsets.zero,
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: allocations.length,
-                        separatorBuilder: (context, index) => Divider(
-                            height: 1, color: Colors.white.withOpacity(0.06)),
-                        itemBuilder: (context, idx) {
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: List.generate(allocations.length, (idx) {
                           final a = allocations[idx];
-                          return ListTile(
-                            dense: true,
-                            leading: Container(
-                              width: 60,
-                              height: 34,
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.08),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.15),
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (idx > 0)
+                                Divider(
+                                    height: 1,
+                                    color: Colors.white.withOpacity(0.06)),
+                              ListTile(
+                                dense: true,
+                                leading: Container(
+                                  width: 60,
+                                  height: 34,
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.15),
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      a.code,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              alignment: Alignment.center,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  a.code,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  textAlign: TextAlign.center,
+                                title: Text(
+                                  a.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  a.facultyName,
                                   style: const TextStyle(
                                     color: Colors.white70,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11,
+                                    fontSize: 12,
                                   ),
                                 ),
                               ),
-                            ),
-                            title: Text(
-                              a.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                                color: Colors.white,
-                              ),
-                            ),
-                            subtitle: Text(
-                              a.facultyName,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                              ),
-                            ),
+                            ],
                           );
-                        },
+                        }),
                       ),
                     ),
                   ],
@@ -2835,30 +2840,34 @@ class _StudentAcademicRegisterScreenState
                                               ),
                                             )
                                           else
-                                            SingleChildScrollView(
-                                              scrollDirection:
-                                                  Axis.horizontal,
-                                              child: Row(
-                                                children:
-                                                    visibleDates.map((d) {
+                                            SizedBox(
+                                              height: 58,
+                                              child: ListView.builder(
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                cacheExtent: 300,
+                                                itemCount: visibleDates.length,
+                                                itemBuilder: (context, dIdx) {
+                                                  final d = visibleDates[dIdx];
                                                   final status = d.value;
-                                                  Color bg =
-                                                      Colors.white.withOpacity(0.06);
-                                                  Color fg =
-                                                      Colors.white70;
+                                                  Color bg = Colors.white
+                                                      .withOpacity(0.06);
+                                                  Color fg = Colors.white70;
                                                   IconData? icon;
 
                                                   if (status.contains('P')) {
                                                     bg = const Color(0xFF10B981)
                                                         .withOpacity(0.2);
-                                                    fg = const Color(0xFF34D399);
-                                                    icon =
-                                                        Icons.check_circle_rounded;
+                                                    fg =
+                                                        const Color(0xFF34D399);
+                                                    icon = Icons
+                                                        .check_circle_rounded;
                                                   } else if (status
                                                       .contains('A')) {
                                                     bg = const Color(0xFFEF4444)
                                                         .withOpacity(0.2);
-                                                    fg = const Color(0xFFF87171);
+                                                    fg =
+                                                        const Color(0xFFF87171);
                                                     icon = Icons.cancel_rounded;
                                                   }
 
@@ -2866,17 +2875,19 @@ class _StudentAcademicRegisterScreenState
                                                     margin:
                                                         const EdgeInsets.only(
                                                             right: 6),
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                            horizontal: 9,
-                                                            vertical: 7),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 9,
+                                                      vertical: 7,
+                                                    ),
                                                     decoration: BoxDecoration(
                                                       color: bg,
                                                       borderRadius:
                                                           BorderRadius.circular(
                                                               10),
                                                       border: Border.all(
-                                                        color: fg.withOpacity(0.3),
+                                                        color: fg
+                                                            .withOpacity(0.3),
                                                       ),
                                                     ),
                                                     child: Column(
@@ -2892,12 +2903,14 @@ class _StudentAcademicRegisterScreenState
                                                             color: fg,
                                                           ),
                                                         ),
-                                                        const SizedBox(height: 3),
+                                                        const SizedBox(
+                                                            height: 3),
                                                         Row(
                                                           mainAxisSize:
                                                               MainAxisSize.min,
                                                           children: [
-                                                            if (icon != null) ...[
+                                                            if (icon !=
+                                                                null) ...[
                                                               Icon(icon,
                                                                   size: 11,
                                                                   color: fg),
@@ -2921,7 +2934,7 @@ class _StudentAcademicRegisterScreenState
                                                       ],
                                                     ),
                                                   );
-                                                }).toList(),
+                                                },
                                               ),
                                             ),
                                         ],

@@ -1392,7 +1392,6 @@ Official Computer-Generated Receipt (hitamexams.org)
             const SizedBox(height: 16),
             Expanded(
               child: ListView.separated(
-                physics: const BouncingScrollPhysics(),
                 itemCount: sampleMarks.length,
                 separatorBuilder: (context, index) => const SizedBox(height: 8),
                 itemBuilder: (context, i) {
@@ -1658,7 +1657,7 @@ Official Computer-Generated Receipt (hitamexams.org)
 
   Widget _buildLoginPage() {
     return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -2572,7 +2571,6 @@ Official Computer-Generated Receipt (hitamexams.org)
                 maxHeight: MediaQuery.of(context).size.height * 0.5,
               ),
               child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(16),
