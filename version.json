@@ -1,15 +1,15 @@
 {
-  "latest_version": "1.3.1",
-  "version_code": 20,
+  "latest_version": "1.3.2",
+  "version_code": 21,
   "min_supported_version_code": 11,
   "download_url": "https://github.com/27aryankhan/intelligent-erp-system/releases/latest/download/Intelligent.ERP.apk",
   "file_size": "39.2 MB",
   "release_notes": [
-    "Chalkflow Geometry Dynamic Backdrop on HITAM Exam portal paired with pure black OLED Student Dashboard",
-    "Instant App-Minimize Alerts: Immediate attendance, fee, and active period notification checks with zero-state and duplicate filtering",
-    "Refined Bento & Portal UI: Two-decimal attendance display, clean typographic dashboard cards, per-year fee numbering, and pitch-black SmoothPageRoute transitions",
-    "Clean Attendance, Marks, Backlogs & SPF Visuals: Improved readability on subject badges, heatmap detail boxes, and daily attendance register",
-    "Optimized Mobile Release (~39.2 MB) built exclusively for physical Android devices (armeabi-v7a & arm64-v8a)"
+    "60/120Hz Smooth Scrolling: Eliminated per-frame AppBar & card BackdropFilter GPU blur passes and simplified LiquidGlassPill shadow/layer composition",
+    "Virtualized Sliver Lists & Grids: Converted Attendance Details, Notifications, Academic Register date strips, and Faculty rosters to lazy CustomScrollView / SliverList rendering",
+    "Optimized Canvas Backdrops: Switched ChalkflowGeometry and MatrixRain painters to ValueNotifier repaint listeners with reusable Paint/Path instances",
+    "Improved WebPros Login Diagnostics: Forward initial session cookies, parse multi-part Set-Cookie values, and display exact WebPros #lblError or connection errors",
+    "Optimized Mobile Release (39.2 MB) built exclusively for physical Android devices (armeabi-v7a & arm64-v8a)"
   ],
   "is_critical": false
 }
