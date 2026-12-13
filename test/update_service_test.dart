@@ -27,10 +27,10 @@ void main() {
       expect(info.downloadUrl, contains('Intelligent_ERP.apk'));
     });
 
-    test('UpdateService has correct current version 1.3.2 and code 21', () {
-      expect(UpdateService.currentVersion, equals('1.3.2'));
-      expect(UpdateService.currentVersionCode, equals(21));
-      expect(UpdateService.effectiveVersionCode, greaterThanOrEqualTo(21));
+    test('UpdateService has correct current version 1.3.3 and code 22', () {
+      expect(UpdateService.currentVersion, equals('1.3.3'));
+      expect(UpdateService.currentVersionCode, equals(22));
+      expect(UpdateService.effectiveVersionCode, greaterThanOrEqualTo(22));
     });
 
     test('AppUpdateInfo detects same version as NOT needing update', () {

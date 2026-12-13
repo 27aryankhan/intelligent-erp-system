@@ -65,9 +65,9 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  /// Current running version of the app (matches pubspec.yaml version 1.3.2+21)
-  static const String currentVersion = '1.3.2';
-  static const int currentVersionCode = 21;
+  /// Current running version of the app (matches pubspec.yaml version 1.3.3+22)
+  static const String currentVersion = '1.3.3';
+  static const int currentVersionCode = 22;
 
   static int get effectiveVersionCode => currentVersionCode;
 
