@@ -28,14 +28,17 @@ class HitamExamNotification {
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>');
     formatted = formatted.replaceAll(
-        RegExp(r'\s*--\s*Exam Registration\s*', caseSensitive: false),
-        '\n\n📌 Exam Registration:\n');
+        RegExp(r'\s*:?\s*--\s*Exam Registration\s*:?-*\s*',
+            caseSensitive: false),
+        '\n\nExam Registration\n');
     formatted = formatted.replaceAll(
-        RegExp(r'\s*LAST DATE Without Late Fee\s*', caseSensitive: false),
-        '• Last Date (Without Late Fee): ');
+        RegExp(r'\s*LAST DATE Without Late Fee\s*:?\s*',
+            caseSensitive: false),
+        '\n• Last Date (Without Late Fee): ');
     formatted = formatted.replaceAll(
         RegExp(r'\s*With Late Fee of\s*', caseSensitive: false),
         '\n• With Late Fee of ');
+    formatted = formatted.replaceAll(RegExp(r'\n{3,}'), '\n\n');
     return formatted.trim();
   }
 }

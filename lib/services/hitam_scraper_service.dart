@@ -507,8 +507,17 @@ class HitamScraperService {
   StudentBacklogsReport? latestBacklogs;
   StudentProfileDetails? latestProfile;
   StudentTimeTableReport? latestTimeTable;
+  DateTime? latestTimeTableFetchedAt;
   StudentAcademicRegisterReport? latestAcademicRegister;
   List<SpfBandEntry>? latestSpfBands;
+
+  /// Returns true when the cached timetable is missing or older than [maxAge].
+  bool isTimeTableStale([Duration maxAge = const Duration(minutes: 15)]) {
+    if (latestTimeTable == null || latestTimeTableFetchedAt == null) {
+      return true;
+    }
+    return DateTime.now().difference(latestTimeTableFetchedAt!) > maxAge;
+  }
 
   /// Resets all cached in-memory singleton reports (called on logout/login)
   void clearCache() {
@@ -518,6 +527,7 @@ class HitamScraperService {
     latestBacklogs = null;
     latestProfile = null;
     latestTimeTable = null;
+    latestTimeTableFetchedAt = null;
     latestAcademicRegister = null;
     latestSpfBands = null;
   }
@@ -1808,11 +1818,352 @@ class HitamScraperService {
     return latestSpfBands ?? [];
   }
 
+  static String? _normalizeShortDay(String raw) {
+    final clean = raw.toLowerCase().trim();
+    if (clean.length < 3) return null;
+    switch (clean.substring(0, 3)) {
+      case 'mon':
+        return 'Mon';
+      case 'tue':
+        return 'Tue';
+      case 'wed':
+        return 'Wed';
+      case 'thu':
+        return 'Thu';
+      case 'fri':
+        return 'Fri';
+      case 'sat':
+        return 'Sat';
+      case 'sun':
+        return 'Sun';
+      default:
+        return null;
+    }
+  }
+
+  static int _extractEffectiveDateEpoch(String text) {
+    final matches = RegExp(r'\b(\d{1,4})[/-](\d{1,2})[/-](\d{2,4})\b')
+        .allMatches(text);
+    int best = 0;
+    for (final m in matches) {
+      final p1 = int.tryParse(m.group(1) ?? '') ?? 0;
+      final p2 = int.tryParse(m.group(2) ?? '') ?? 0;
+      final p3 = int.tryParse(m.group(3) ?? '') ?? 0;
+      int year;
+      int month;
+      int day;
+      if (p1 >= 1900) {
+        year = p1;
+        month = p2;
+        day = p3;
+      } else {
+        year = p3 < 100 ? (2000 + p3) : p3;
+        month = p2;
+        day = p1;
+      }
+      if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        final epoch = year * 10000 + month * 100 + day;
+        if (epoch > best) best = epoch;
+      }
+    }
+    return best;
+  }
+
+  static int _extractSemesterRank(String text) {
+    final lower = text.toLowerCase();
+    int yearRank = 0;
+    final ayMatches =
+        RegExp(r'20(\d{2})\s*[-/]\s*(?:20)?(\d{2})').allMatches(lower);
+    for (final m in ayMatches) {
+      final startY = int.tryParse('20${m.group(1)}') ?? 0;
+      if (startY > yearRank) yearRank = startY;
+    }
+
+    int semNum = 0;
+    if (lower.contains('viii sem') || lower.contains('8 sem') || lower.contains('sem 8') || lower.contains('semester 8')) {
+      semNum = 8;
+    } else if (lower.contains('vii sem') || lower.contains('7 sem') || lower.contains('sem 7') || lower.contains('semester 7')) {
+      semNum = 7;
+    } else if (lower.contains('vi sem') || lower.contains('6 sem') || lower.contains('sem 6') || lower.contains('semester 6')) {
+      semNum = 6;
+    } else if (lower.contains('v sem') || lower.contains('5 sem') || lower.contains('sem 5') || lower.contains('semester 5')) {
+      semNum = 5;
+    } else if (lower.contains('iv/iv') && lower.contains('ii sem')) {
+      semNum = 8;
+    } else if (lower.contains('iv/iv') && lower.contains('i sem')) {
+      semNum = 7;
+    } else if (lower.contains('iii/iv') && lower.contains('ii sem')) {
+      semNum = 6;
+    } else if (lower.contains('iii/iv') && lower.contains('i sem')) {
+      semNum = 5;
+    } else if (lower.contains('ii/iv') && lower.contains('ii sem')) {
+      semNum = 4;
+    } else if (lower.contains('ii/iv') && lower.contains('i sem')) {
+      semNum = 3;
+    } else if (lower.contains('i/iv') && lower.contains('ii sem')) {
+      semNum = 2;
+    } else if (lower.contains('i/iv') && lower.contains('i sem')) {
+      semNum = 1;
+    } else if (lower.contains('ii sem') || lower.contains('2 sem') || lower.contains('sem ii')) {
+      semNum = 2;
+    } else if (lower.contains('i sem') || lower.contains('1 sem') || lower.contains('sem i')) {
+      semNum = 1;
+    }
+
+    return yearRank * 100 + semNum;
+  }
+
+  /// Parses raw timetable HTML and selects the latest / currently active
+  /// timetable block when multiple semester tables are present.
+  static StudentTimeTableReport? parseTimeTableHtml(
+    String rawHtml, {
+    List<SubjectAttendance> activeAttendanceSubjects = const [],
+  }) {
+    final doc = html_parser.parse(rawHtml);
+    final tables = doc.querySelectorAll('table');
+    if (tables.isEmpty) return null;
+
+    final activeCodes = <String>{};
+    final activeNames = <String>{};
+    for (final s in activeAttendanceSubjects) {
+      final c = s.subjectCode.toUpperCase().trim();
+      final n = s.subjectName.toUpperCase().trim();
+      if (c.isNotEmpty) activeCodes.add(c);
+      if (n.isNotEmpty) activeNames.add(n);
+    }
+
+    final List<({int tableIndex, List<SubjectFacultyAllocation> items})>
+        allocBlocks = [];
+
+    final List<({
+      int tableIndex,
+      List<String> periodHeaders,
+      List<DaySchedule> schedules,
+      int nonEmptySlots,
+      int dateEpoch,
+      int semRank,
+      Set<String> distinctCodes,
+    })> timetableCandidates = [];
+
+    for (int tIdx = 0; tIdx < tables.length; tIdx++) {
+      final tbl = tables[tIdx];
+
+      // Ignore outer wrapper layout tables that enclose nested tables
+      final hasNestedDayTable = tbl.querySelectorAll('table').any(
+            (child) =>
+                child.text.toLowerCase().contains('day of week') ||
+                child.text.toLowerCase().contains('subject code'),
+          );
+      if (hasNestedDayTable) continue;
+
+      final headerRow = tbl.querySelector('tr.reportHeading2WithBackground');
+      if (headerRow == null) continue;
+
+      final headerTextLower = headerRow.text.toLowerCase();
+      if (headerTextLower.contains('day of week')) {
+        final thCols = headerRow.querySelectorAll('td, th');
+        final periodHeaders = thCols.map((c) {
+          final htmlClean = c.innerHtml
+              .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
+              .replaceAll(RegExp(r'<[^>]+>'), ' ');
+          return htmlClean
+              .replaceAll('&nbsp;', ' ')
+              .replaceAll('\r', ' ')
+              .replaceAll('\n', ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+        }).toList();
+
+        final List<DaySchedule> schedules = [];
+        int nonEmptySlots = 0;
+        final Set<String> distinctCodes = <String>{};
+        final List<String> preambleTexts = [];
+
+        final rows = tbl.querySelectorAll('tr');
+        for (final r in rows) {
+          if (r == headerRow) continue;
+          final cells = r.querySelectorAll('td');
+          if (cells.isEmpty) continue;
+          final normalizedDay = _normalizeShortDay(cells[0].text);
+          if (normalizedDay != null) {
+            final subjs = cells
+                .sublist(1)
+                .map((c) => c.text.replaceAll('&nbsp;', ' ').trim())
+                .toList();
+            for (final s in subjs) {
+              final upper = s.toUpperCase();
+              if (s.isNotEmpty &&
+                  s != '-' &&
+                  s != '&nbsp;' &&
+                  !upper.contains('LUNCH') &&
+                  upper != 'BREAK') {
+                nonEmptySlots++;
+                distinctCodes.add(upper);
+              }
+            }
+            // Replace if same day appears twice inside one table
+            schedules.removeWhere((d) => d.day == normalizedDay);
+            schedules.add(DaySchedule(day: normalizedDay, subjects: subjs));
+          } else {
+            preambleTexts.add(r.text);
+          }
+        }
+
+        if (schedules.isEmpty) continue;
+
+        final prevSiblingText = tbl.previousElementSibling?.text ?? '';
+        final contextText =
+            '$prevSiblingText ${preambleTexts.take(3).join(' ')} ${periodHeaders.join(' ')}';
+
+        timetableCandidates.add((
+          tableIndex: tIdx,
+          periodHeaders: periodHeaders,
+          schedules: schedules,
+          nonEmptySlots: nonEmptySlots,
+          dateEpoch: _extractEffectiveDateEpoch(contextText),
+          semRank: _extractSemesterRank(contextText),
+          distinctCodes: distinctCodes,
+        ));
+      } else if (headerTextLower.contains('subject code') &&
+          headerTextLower.contains('name of faculty')) {
+        final List<SubjectFacultyAllocation> blockAllocs = [];
+        final rows = tbl.querySelectorAll('tr');
+        for (final r in rows) {
+          if (r == headerRow) continue;
+          final cells = r.querySelectorAll('td');
+          if (cells.length >= 3) {
+            final code = cells[0].text.replaceAll('&nbsp;', ' ').trim();
+            final name = cells[1].text.replaceAll('&nbsp;', ' ').trim();
+            final fac = cells[2].text.replaceAll('&nbsp;', ' ').trim();
+            if (code.isNotEmpty && code.toLowerCase() != 'subject code') {
+              blockAllocs.add(
+                SubjectFacultyAllocation(code: code, name: name, facultyName: fac),
+              );
+            }
+          }
+        }
+        if (blockAllocs.isNotEmpty) {
+          allocBlocks.add((tableIndex: tIdx, items: blockAllocs));
+        }
+      }
+    }
+
+    if (timetableCandidates.isEmpty) {
+      return null;
+    }
+
+    List<({int tableIndex, List<SubjectFacultyAllocation> items})>
+        allocsForCandidate(int candidateIdx) {
+      int nextTimetableIdx = tables.length;
+      for (final c in timetableCandidates) {
+        if (c.tableIndex > candidateIdx && c.tableIndex < nextTimetableIdx) {
+          nextTimetableIdx = c.tableIndex;
+        }
+      }
+      final following = allocBlocks
+          .where((b) =>
+              b.tableIndex > candidateIdx && b.tableIndex < nextTimetableIdx)
+          .toList();
+      return following.isNotEmpty ? following : allocBlocks;
+    }
+
+    int scoreAttendanceMatches(
+      Set<String> distinctCodes,
+      List<({int tableIndex, List<SubjectFacultyAllocation> items})> blocks,
+    ) {
+      if (activeCodes.isEmpty && activeNames.isEmpty) return 0;
+      int matches = 0;
+      final Set<String> terms = {...distinctCodes};
+      for (final b in blocks) {
+        for (final a in b.items) {
+          final c = a.code.toUpperCase().trim();
+          final n = a.name.toUpperCase().trim();
+          if (c.isEmpty || !distinctCodes.contains(c)) continue;
+          terms.add(c);
+          if (n.length >= 4) terms.add(n);
+        }
+      }
+      for (final term in terms) {
+        if (activeCodes.contains(term) ||
+            (term.length >= 3 &&
+                activeNames.any((n) => n.contains(term) || term.contains(n)))) {
+          matches++;
+        }
+      }
+      return matches;
+    }
+
+    var best = timetableCandidates.first;
+    var bestAllocs = allocsForCandidate(best.tableIndex);
+    int bestAttMatches = scoreAttendanceMatches(best.distinctCodes, bestAllocs);
+
+    for (final candidate in timetableCandidates.skip(1)) {
+      final candidateAllocs = allocsForCandidate(candidate.tableIndex);
+      final candidateAttMatches =
+          scoreAttendanceMatches(candidate.distinctCodes, candidateAllocs);
+
+      final candidateHasSlots = candidate.nonEmptySlots > 0;
+      final bestHasSlots = best.nonEmptySlots > 0;
+      if (candidateHasSlots != bestHasSlots) {
+        if (candidateHasSlots) {
+          best = candidate;
+          bestAllocs = candidateAllocs;
+          bestAttMatches = candidateAttMatches;
+        }
+        continue;
+      }
+      if (candidateAttMatches != bestAttMatches) {
+        if (candidateAttMatches > bestAttMatches) {
+          best = candidate;
+          bestAllocs = candidateAllocs;
+          bestAttMatches = candidateAttMatches;
+        }
+        continue;
+      }
+      if (candidate.dateEpoch != best.dateEpoch) {
+        if (candidate.dateEpoch > best.dateEpoch) {
+          best = candidate;
+          bestAllocs = candidateAllocs;
+          bestAttMatches = candidateAttMatches;
+        }
+        continue;
+      }
+      if (candidate.semRank != best.semRank) {
+        if (candidate.semRank > best.semRank) {
+          best = candidate;
+          bestAllocs = candidateAllocs;
+          bestAttMatches = candidateAttMatches;
+        }
+        continue;
+      }
+      // Chronological fallback: later table overrides older table
+      if (candidate.tableIndex > best.tableIndex) {
+        best = candidate;
+        bestAllocs = candidateAllocs;
+        bestAttMatches = candidateAttMatches;
+      }
+    }
+
+    final Map<String, SubjectFacultyAllocation> mergedAllocs = {};
+    for (final block in bestAllocs) {
+      for (final a in block.items) {
+        mergedAllocs[a.code.toUpperCase().trim()] = a;
+      }
+    }
+
+    return StudentTimeTableReport(
+      periodHeaders: best.periodHeaders,
+      schedules: best.schedules,
+      allocations: mergedAllocs.values.toList(),
+    );
+  }
+
   /// 6. Fetches student weekly period timetable and faculty allocation
   Future<StudentTimeTableReport?> fetchStudentTimeTable() async {
     try {
       String ashxUrl =
           '/hitam/ajax/Academics_TimeTableReport,App_Web_timetablereport.aspx.a2a1b31c.ashx';
+      String? probeBody;
 
       try {
         final probeResponse = await _client.get(
@@ -1822,10 +2173,13 @@ class HitamScraperService {
             'User-Agent':
                 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             'Referer': 'https://www.webprosindia.com/hitam/StudentMaster.aspx',
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache',
           },
         );
 
         if (probeResponse.statusCode == 200) {
+          probeBody = probeResponse.body;
           final probeDoc = html_parser.parse(probeResponse.body);
           for (var script in probeDoc.querySelectorAll('script')) {
             final src = script.attributes['src'] ?? '';
@@ -1849,7 +2203,11 @@ class HitamScraperService {
         headers: {
           'Cookie': authService.cookieHeader,
           'Content-Type': 'text/plain; charset=utf-8',
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Referer': timetablePageUrl,
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache',
         },
       );
 
@@ -1863,72 +2221,40 @@ class HitamScraperService {
           headers: {
             'Cookie': authService.cookieHeader,
             'Content-Type': 'text/plain; charset=utf-8',
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             'Referer': timetablePageUrl,
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache',
           },
         );
       }
 
-      if (response.statusCode != 200 || response.body.trim().isEmpty) return null;
+      final activeSubjects = latestAttendanceReport?.subjects ?? const [];
+      StudentTimeTableReport? report;
 
-      final rawHtml = _cleanAjaxProHtml(response.body);
-      final doc = html_parser.parse(rawHtml);
-      final tables = doc.querySelectorAll('table');
-
-      List<String> periodHeaders = [];
-      List<DaySchedule> schedules = [];
-      List<SubjectFacultyAllocation> allocations = [];
-
-      for (var tbl in tables) {
-        final headerRow = tbl.querySelector('tr.reportHeading2WithBackground');
-        if (headerRow != null && headerRow.text.contains('Day of week')) {
-          final thCols = headerRow.querySelectorAll('td');
-          periodHeaders = thCols.map((c) {
-            final htmlClean = c.innerHtml
-                .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
-                .replaceAll(RegExp(r'<[^>]+>'), ' ');
-            return htmlClean
-                .replaceAll('&nbsp;', ' ')
-                .replaceAll('\r', ' ')
-                .replaceAll('\n', ' ')
-                .replaceAll(RegExp(r'\s+'), ' ')
-                .trim();
-          }).toList();
-
-          final rows = tbl.querySelectorAll('tr');
-          for (var r in rows) {
-            if (r == headerRow) continue;
-            final cells = r.querySelectorAll('td');
-            if (cells.isNotEmpty) {
-              final day = cells[0].text.trim();
-              if (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].contains(day)) {
-                final subjs = cells.sublist(1).map((c) => c.text.replaceAll('&nbsp;', ' ').trim()).toList();
-                schedules.add(DaySchedule(day: day, subjects: subjs));
-              }
-            }
-          }
-        } else if (headerRow != null && headerRow.text.contains('Subject Code') && headerRow.text.contains('Name of Faculty')) {
-          final rows = tbl.querySelectorAll('tr');
-          for (var r in rows) {
-            if (r == headerRow) continue;
-            final cells = r.querySelectorAll('td');
-            if (cells.length >= 3) {
-              final code = cells[0].text.trim();
-              final name = cells[1].text.trim();
-              final fac = cells[2].text.trim();
-              if (code.isNotEmpty && code != 'Subject Code') {
-                allocations.add(SubjectFacultyAllocation(code: code, name: name, facultyName: fac));
-              }
-            }
-          }
-        }
+      if (response.statusCode == 200 && response.body.trim().isNotEmpty) {
+        final rawHtml = _cleanAjaxProHtml(response.body);
+        report = parseTimeTableHtml(
+          rawHtml,
+          activeAttendanceSubjects: activeSubjects,
+        );
       }
 
-      final report = StudentTimeTableReport(
-        periodHeaders: periodHeaders,
-        schedules: schedules,
-        allocations: allocations,
-      );
+      // Fallback: if AJAX endpoint failed or returned no timetable, check server-rendered page HTML
+      if ((report == null || report.schedules.isEmpty) &&
+          probeBody != null &&
+          probeBody.isNotEmpty) {
+        report = parseTimeTableHtml(
+          probeBody,
+          activeAttendanceSubjects: activeSubjects,
+        );
+      }
+
+      if (report == null) return null;
+
       latestTimeTable = report;
+      latestTimeTableFetchedAt = DateTime.now();
       return report;
     } catch (_) {
       return null;

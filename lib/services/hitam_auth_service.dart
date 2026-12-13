@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'crypto_service.dart';
 import 'background_service.dart';
 import 'hitam_scraper_service.dart';
+import 'notification_service.dart';
 
 enum UserRole { faculty, student, parent }
 
@@ -240,6 +241,7 @@ class HitamAuthService {
     activeRole = null;
     HitamScraperService().clearCache();
     try {
+      await NotificationService().clearSession();
       await BackgroundService().cancelAttendanceSyncTask();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('hitam_user_id');
@@ -254,6 +256,7 @@ class HitamAuthService {
       await prefs.remove('hitam_student_percentage');
       await prefs.remove('hitam_student_held');
       await prefs.remove('hitam_student_attended');
+      await prefs.remove('read_local_notification_ids');
     } catch (_) {}
   }
 }

@@ -1,8 +1,43 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/hitam_exam_service.dart';
 import '../widgets/glass_components.dart';
+
+class _GlassSheetBorderPainter extends CustomPainter {
+  final double borderRadius;
+  const _GlassSheetBorderPainter({this.borderRadius = 30});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final rect = Rect.fromLTWH(0.5, 0.5, size.width - 1.0, size.height);
+    final rrect = RRect.fromRectAndCorners(
+      rect,
+      topLeft: Radius.circular(borderRadius),
+      topRight: Radius.circular(borderRadius),
+    );
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = ui.Gradient.linear(
+        Offset(size.width * 0.15, 0),
+        Offset(size.width * 0.85, size.height * 0.65),
+        [
+          Colors.white.withValues(alpha: 0.55),
+          Colors.white.withValues(alpha: 0.18),
+          Colors.white.withValues(alpha: 0.06),
+        ],
+        const [0.0, 0.45, 1.0],
+      );
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlassSheetBorderPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius;
+}
 
 class ModuleSubItem {
   final String title;
@@ -187,6 +222,131 @@ class _HitamExamScreenState extends State<HitamExamScreen> {
     }
   }
 
+  Future<void> _showExamGlassSheet({
+    required Widget Function(BuildContext ctx) builder,
+    double maxHeightFactor = 0.88,
+  }) {
+    return showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      isScrollControlled: true,
+      useSafeArea: false,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * maxHeightFactor,
+          ),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              child: CustomPaint(
+                foregroundPainter: const _GlassSheetBorderPainter(borderRadius: 30),
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xE816181E),
+                        Color(0xF20B0C10),
+                        Color(0xFA030305),
+                      ],
+                      stops: [0.0, 0.25, 1.0],
+                    ),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                      child: builder(ctx),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSheetHandle() {
+    return Center(
+      child: Container(
+        width: 38,
+        height: 4,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.24),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGlassPrimaryButton({
+    required String label,
+    IconData? icon,
+    Color? accentColor,
+    required VoidCallback onTap,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: LiquidGlassPill(
+        borderRadius: 22,
+        accentColor: accentColor,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        onTap: onTap,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 17, color: Colors.white),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGlassSecondaryButton({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return LiquidGlassPill(
+      borderRadius: 22,
+      isSubtle: true,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      onTap: onTap,
+      child: Text(
+        label,
+        maxLines: 1,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.8),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
   void _showModuleActionsSheet({
     required String title,
     required IconData icon,
@@ -194,130 +354,94 @@ class _HitamExamScreenState extends State<HitamExamScreen> {
     required List<ModuleSubItem> items,
     String? portalPath,
   }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
+    _showExamGlassSheet(
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: -0.3,
+            ),
           ),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 16),
-            ...items.map(
-              (item) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      item.onTap();
-                    },
-                    borderRadius: BorderRadius.circular(16),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.08),
+          const SizedBox(height: 14),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: items
+                    .map(
+                      (item) => GlassContainer(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        borderRadius: 20,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
                         ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.title,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                if (item.subtitle.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          item.onTap();
+                        },
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
                                   Text(
-                                    item.subtitle,
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.55),
-                                      fontSize: 11.5,
+                                    item.title,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.1,
                                     ),
                                   ),
+                                  if (item.subtitle.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      item.subtitle,
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.6),
+                                        fontSize: 11.5,
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                          Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            size: 14,
-                            color: Colors.white.withValues(alpha: 0.4),
-                          ),
-                        ],
+                            const SizedBox(width: 12),
+                            const LiquidGlassCircleButton(
+                              size: 28,
+                              icon: Icons.arrow_forward_ios_rounded,
+                              iconSize: 11,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
+                    )
+                    .toList(),
               ),
             ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  elevation: 0,
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _launchPortal(portalPath);
-                },
-                child: const Text('Open in Official Portal (hitamexams.org)'),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          _buildGlassPrimaryButton(
+            label: 'Open on hitamexams.org',
+            icon: Icons.open_in_new_rounded,
+            onTap: () {
+              Navigator.pop(ctx);
+              _launchPortal(portalPath);
+            },
+          ),
+        ],
       ),
     );
   }
@@ -386,299 +510,207 @@ class _HitamExamScreenState extends State<HitamExamScreen> {
             ? widget.semester!
             : 'IV B.Tech I Sem');
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0B111E),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
-          ),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.25),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
+    _showExamGlassSheet(
+      builder: (ctx) => SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildSheetHandle(),
+            const SizedBox(height: 18),
 
-              // Official Header
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      const Color(0xFF10B981).withValues(alpha: 0.15),
-                      const Color(0xFF0F766E).withValues(alpha: 0.08),
+            // Official Header
+            GlassContainer(
+              borderRadius: 22,
+              borderColor: const Color(0xFF10B981).withValues(alpha: 0.35),
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.verified_rounded,
+                          color: Color(0xFF34D399),
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Flexible(
+                        child: Text(
+                          'HITAM AUTONOMOUS',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
                     ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
                   ),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                  const SizedBox(height: 6),
+                  Text(
+                    'HYDERABAD INSTITUTE OF TECHNOLOGY AND MANAGEMENT',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Colors.white.withValues(alpha: 0.78),
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.4,
+                    ),
                   ),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color:
-                                const Color(0xFF10B981).withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.verified_rounded,
-                            color: Color(0xFF34D399),
-                            size: 24,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        const Flexible(
-                          child: Text(
-                            'HITAM AUTONOMOUS',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                        ),
-                      ],
+                  const SizedBox(height: 3),
+                  Text(
+                    'Autonomous Examination Section • Fee Acknowledgement',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: const Color(0xFF34D399).withValues(alpha: 0.9),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'HYDERABAD INSTITUTE OF TECHNOLOGY AND MANAGEMENT',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: Colors.white.withValues(alpha: 0.8),
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.4,
-                      ),
+                  ),
+                  const SizedBox(height: 12),
+                  const GlassCapsulePill(
+                    label: 'PAYMENT STATUS: SUCCESSFUL',
+                    icon: Icons.check_circle_rounded,
+                    textColor: Color(0xFF34D399),
+                    fontSize: 11,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Regular Fee is paid with Receipt No. $effectiveReceiptNo on date $effectiveReceiptDate Through Online.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: 0.8),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Autonomous Examination Section • Fee Acknowledgement',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: const Color(0xFF34D399).withValues(alpha: 0.9),
-                      ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Student & Transaction Details Card
+            GlassContainer(
+              borderRadius: 20,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  _buildReceiptRow('Receipt No.', '#$effectiveReceiptNo',
+                      isHighlight: true),
+                  const Divider(color: Colors.white12, height: 16),
+                  _buildReceiptRow('Date & Time', effectiveReceiptDate),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Hall Ticket No.', widget.rollNo,
+                      isHighlight: true),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Student Name', studentName),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Branch / Program', branch),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Semester', sem),
+                  const Divider(color: Colors.white12, height: 16),
+                  _buildReceiptRow('Payment Mode', 'Online NetBanking / UPI'),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow(
+                      'Transaction Ref', 'TXN-$effectiveReceiptNo-HITAM'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Fee Particulars Table
+            GlassContainer(
+              borderRadius: 20,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'FEE PARTICULARS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white.withValues(alpha: 0.55),
+                      letterSpacing: 0.8,
                     ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color:
-                            const Color(0xFF10B981).withValues(alpha: 0.25),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                            color: const Color(0xFF34D399)
-                                .withValues(alpha: 0.4)),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.check_circle_rounded,
-                              color: Color(0xFF34D399), size: 14),
-                          SizedBox(width: 6),
-                          Text(
-                            'PAYMENT STATUS: SUCCESSFUL',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF34D399),
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        'Regular Fee is paid with Receipt No. $effectiveReceiptNo on date $effectiveReceiptDate Through Online.',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                  ),
+                  const SizedBox(height: 10),
+                  _buildReceiptRow('Examination', head2),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Fee Head', head1),
+                  const Divider(color: Colors.white12, height: 16),
+                  _buildReceiptRow('Examination Fee', '₹$feeAmount'),
+                  const SizedBox(height: 8),
+                  _buildReceiptRow('Late Fine / Condonation', '₹$fineAmount'),
+                  const Divider(color: Colors.white12, height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'TOTAL AMOUNT PAID',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
                           color: Colors.white,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Student & Transaction Details Card
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(18),
-                  border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                child: Column(
-                  children: [
-                    _buildReceiptRow('Receipt No.', '#$effectiveReceiptNo',
-                        isHighlight: true),
-                    const Divider(color: Colors.white12, height: 16),
-                    _buildReceiptRow('Date & Time', effectiveReceiptDate),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Hall Ticket No.', widget.rollNo,
-                        isHighlight: true),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Student Name', studentName),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Branch / Program', branch),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Semester', sem),
-                    const Divider(color: Colors.white12, height: 16),
-                    _buildReceiptRow(
-                        'Payment Mode', 'Online NetBanking / UPI'),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Transaction Ref',
-                        'TXN-$effectiveReceiptNo-HITAM'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Fee Particulars Table
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(18),
-                  border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'FEE PARTICULARS',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF94A3B8),
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildReceiptRow('Examination', head2),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Fee Head', head1),
-                    const Divider(color: Colors.white12, height: 16),
-                    _buildReceiptRow('Examination Fee', '₹$feeAmount'),
-                    const SizedBox(height: 8),
-                    _buildReceiptRow('Late Fine / Condonation', '₹$fineAmount'),
-                    const Divider(color: Colors.white12, height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'TOTAL AMOUNT PAID',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                        Text(
-                          '₹$totalAmount',
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF34D399),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Verification Note
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF38BDF8).withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.18)),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.shield_outlined,
-                        size: 16, color: Color(0xFF38BDF8)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'This is a computer-generated official e-receipt from HITAM Autonomous Examination Portal. Retain this acknowledgment for hall ticket verification and academic records.',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.white.withValues(alpha: 0.75),
-                          height: 1.35,
+                      Text(
+                        '₹$totalAmount',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF34D399),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
-              const SizedBox(height: 20),
+            ),
+            const SizedBox(height: 14),
 
-              // Action Buttons
-              Row(
+            // Verification Note
+            GlassContainer(
+              borderRadius: 16,
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  const Icon(Icons.shield_outlined,
+                      size: 16, color: Color(0xFF38BDF8)),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.copy_rounded, size: 16),
-                      label: const Text('Copy Receipt Slip'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                    child: Text(
+                      'This is a computer-generated official e-receipt from HITAM Autonomous Examination Portal. Retain this acknowledgment for hall ticket verification and academic records.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.white.withValues(alpha: 0.72),
+                        height: 1.35,
                       ),
-                      onPressed: () {
-                        final slip = '''
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            // Action Buttons
+            Row(
+              children: [
+                Expanded(
+                  child: _buildGlassPrimaryButton(
+                    label: 'Copy Receipt Slip',
+                    icon: Icons.copy_rounded,
+                    accentColor: const Color(0xFF10B981),
+                    onTap: () {
+                      final slip = '''
 =============================================
 HITAM AUTONOMOUS EXAMINATION E-RECEIPT
 Hyderabad Institute of Technology and Management
@@ -700,51 +732,40 @@ Payment Mode: Online NetBanking / UPI
 =============================================
 Official Computer-Generated Receipt (hitamexams.org)
 =============================================''';
-                        Clipboard.setData(ClipboardData(text: slip));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('Full receipt slip copied to clipboard!'),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                    ),
+                      Clipboard.setData(ClipboardData(text: slip));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content:
+                              Text('Full receipt slip copied to clipboard!'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.2)),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: const Text('Close'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Center(
-                child: TextButton.icon(
-                  icon: const Icon(Icons.open_in_new_rounded,
-                      size: 14, color: Color(0xFF38BDF8)),
-                  label: const Text(
-                    'Open hitamexams.org in browser (requires login)',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF38BDF8)),
-                  ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _launchPortal('Student/ExamFeePaymentReg.aspx');
-                  },
                 ),
+                const SizedBox(width: 10),
+                _buildGlassSecondaryButton(
+                  label: 'Close',
+                  onTap: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Center(
+              child: TextButton.icon(
+                icon: const Icon(Icons.open_in_new_rounded,
+                    size: 14, color: Color(0xFF38BDF8)),
+                label: const Text(
+                  'Open on hitamexams.org (requires login)',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF38BDF8)),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _launchPortal('Student/ExamFeePaymentReg.aspx');
+                },
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -797,48 +818,21 @@ Official Computer-Generated Receipt (hitamexams.org)
     required String totalAmount,
     required String portalPath,
   }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
-          ),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+    _showExamGlassSheet(
+      builder: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
+            _buildSheetHandle(),
             const SizedBox(height: 18),
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF2563EB).withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.security_rounded,
-                    color: Color(0xFF38BDF8),
-                    size: 24,
-                  ),
+                const LiquidGlassCircleButton(
+                  size: 40,
+                  icon: Icons.security_rounded,
+                  iconSize: 20,
+                  iconColor: Color(0xFF38BDF8),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -848,9 +842,10 @@ Official Computer-Generated Receipt (hitamexams.org)
                       const Text(
                         'Official Payment Gateway',
                         style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
                           color: Colors.white,
+                          letterSpacing: -0.2,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -858,7 +853,7 @@ Official Computer-Generated Receipt (hitamexams.org)
                         'Direct to HITAM College Account (hitamexams.org)',
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: Colors.white.withValues(alpha: 0.65),
+                          color: Colors.white.withValues(alpha: 0.6),
                         ),
                       ),
                     ],
@@ -867,15 +862,10 @@ Official Computer-Generated Receipt (hitamexams.org)
               ],
             ),
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF10B981).withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.25),
-                ),
-              ),
+            GlassContainer(
+              borderRadius: 16,
+              borderColor: const Color(0xFF10B981).withValues(alpha: 0.3),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
                   const Icon(Icons.verified_user_rounded,
@@ -883,26 +873,21 @@ Official Computer-Generated Receipt (hitamexams.org)
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '100% Safe • Real College Gateway • Instant Hall Ticket Clearance',
+                      'Verified College Gateway • Instant Hall Ticket Clearance',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color:
-                            const Color(0xFF34D399).withValues(alpha: 0.95),
+                        color: const Color(0xFF34D399).withValues(alpha: 0.95),
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            Container(
+            const SizedBox(height: 12),
+            GlassContainer(
+              borderRadius: 20,
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
               child: Column(
                 children: [
                   _buildReceiptRow('Examination', head2),
@@ -933,19 +918,15 @@ Official Computer-Generated Receipt (hitamexams.org)
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            Container(
+            const SizedBox(height: 12),
+            GlassContainer(
+              borderRadius: 20,
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.03),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'HOW IT WORKS IN 3 STEPS:',
+                    'HOW IT WORKS IN 3 STEPS',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -974,19 +955,11 @@ Official Computer-Generated Receipt (hitamexams.org)
                 ],
               ),
             ),
-            const SizedBox(height: 20),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.lock_open_rounded, size: 17),
-              label: Text('Pay ₹$totalAmount via College Gateway'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2563EB),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-              ),
-              onPressed: () async {
+            const SizedBox(height: 18),
+            _buildGlassPrimaryButton(
+              label: 'Pay ₹$totalAmount via College Gateway',
+              icon: Icons.lock_open_rounded,
+              onTap: () async {
                 Navigator.pop(ctx);
                 await _launchPortal(portalPath, true);
                 await _examService.fetchFeePaymentStatus();
@@ -995,12 +968,9 @@ Official Computer-Generated Receipt (hitamexams.org)
             ),
             const SizedBox(height: 8),
             Center(
-              child: TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(
-                  'Cancel',
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
-                ),
+              child: _buildGlassSecondaryButton(
+                label: 'Cancel',
+                onTap: () => Navigator.pop(ctx),
               ),
             ),
           ],
@@ -1021,175 +991,128 @@ Official Computer-Generated Receipt (hitamexams.org)
     required bool isPaid,
     required String portalPath,
   }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
-          ),
-        ),
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
+    _showExamGlassSheet(
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: -0.2,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        head2,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.65),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                  decoration: BoxDecoration(
-                    color: isPaid
-                        ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                        : const Color(0xFFF59E0B).withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    isPaid ? 'PAID' : 'PAYABLE',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: isPaid
-                          ? const Color(0xFF34D399)
-                          : const Color(0xFFFBBF24),
                     ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                children: [
-                  _buildReceiptRow('Examination Head', head1),
-                  const Divider(color: Colors.white12, height: 20),
-                  _buildReceiptRow('Exam Fee', '₹$feeAmount'),
-                  const SizedBox(height: 8),
-                  _buildReceiptRow('Late Fine', '₹$fineAmount'),
-                  const Divider(color: Colors.white12, height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Total Amount',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700)),
-                      Text('₹$totalAmount',
-                          style: const TextStyle(
-                              color: Color(0xFF34D399),
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800)),
-                    ],
-                  ),
-                  if (receiptNo.isNotEmpty) ...[
-                    const Divider(color: Colors.white12, height: 20),
-                    _buildReceiptRow(
-                      'Receipt Number',
-                      '#$receiptNo ($receiptDate)',
-                      isHighlight: true,
+                    const SizedBox(height: 3),
+                    Text(
+                      head2,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              GlassCapsulePill(
+                label: isPaid ? 'PAID' : 'PAYABLE',
+                textColor: isPaid
+                    ? const Color(0xFF34D399)
+                    : const Color(0xFFFBBF24),
+                fontSize: 11,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          GlassContainer(
+            borderRadius: 20,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                _buildReceiptRow('Examination Head', head1),
+                const Divider(color: Colors.white12, height: 20),
+                _buildReceiptRow('Exam Fee', '₹$feeAmount'),
+                const SizedBox(height: 8),
+                _buildReceiptRow('Late Fine', '₹$fineAmount'),
+                const Divider(color: Colors.white12, height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Total Amount',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '₹$totalAmount',
+                      style: const TextStyle(
+                        color: Color(0xFF34D399),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                if (receiptNo.isNotEmpty) ...[
+                  const Divider(color: Colors.white12, height: 20),
+                  _buildReceiptRow(
+                    'Receipt Number',
+                    '#$receiptNo ($receiptDate)',
+                    isHighlight: true,
+                  ),
                 ],
-              ),
+              ],
             ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isPaid
-                      ? const Color(0xFF10B981)
-                      : const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  if (isPaid) {
-                    _openOfficialReceiptModal(
-                      title: title,
-                      head1: head1,
-                      head2: head2,
-                      feeAmount: feeAmount,
-                      fineAmount: fineAmount,
-                      totalAmount: totalAmount,
-                      receiptNo: receiptNo,
-                      receiptDate: receiptDate,
-                    );
-                  } else {
-                    _openInAppCollegePaymentGateway(
-                      title: title,
-                      head1: head1,
-                      head2: head2,
-                      totalAmount: totalAmount,
-                      portalPath: portalPath,
-                    );
-                  }
-                },
-                child: Text(
-                  isPaid
-                      ? 'View Official E-Receipt'
-                      : 'Pay Online via College Gateway',
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 18),
+          _buildGlassPrimaryButton(
+            label: isPaid
+                ? 'View Official E-Receipt'
+                : 'Pay Online via College Gateway',
+            icon: isPaid
+                ? Icons.receipt_long_rounded
+                : Icons.lock_open_rounded,
+            accentColor: isPaid ? const Color(0xFF10B981) : null,
+            onTap: () {
+              Navigator.pop(ctx);
+              if (isPaid) {
+                _openOfficialReceiptModal(
+                  title: title,
+                  head1: head1,
+                  head2: head2,
+                  feeAmount: feeAmount,
+                  fineAmount: fineAmount,
+                  totalAmount: totalAmount,
+                  receiptNo: receiptNo,
+                  receiptDate: receiptDate,
+                );
+              } else {
+                _openInAppCollegePaymentGateway(
+                  title: title,
+                  head1: head1,
+                  head2: head2,
+                  totalAmount: totalAmount,
+                  portalPath: portalPath,
+                );
+              }
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1200,126 +1123,78 @@ Official Computer-Generated Receipt (hitamexams.org)
     required String semester,
     required String session,
   }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
-          ),
-        ),
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+    _showExamGlassSheet(
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: -0.2,
             ),
-            const SizedBox(height: 18),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'HITAM Autonomous Examination Admit Card',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.white.withValues(alpha: 0.6),
+            ),
+          ),
+          const SizedBox(height: 16),
+          GlassContainer(
+            borderRadius: 20,
+            padding: const EdgeInsets.all(16),
+            child: Column(
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'HITAM Autonomous Examination Admit Card',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.65),
+                _buildReceiptRow('Hall Ticket No', widget.rollNo,
+                    isHighlight: true),
+                const Divider(color: Colors.white12, height: 20),
+                _buildReceiptRow('Examination Type', examType),
+                const SizedBox(height: 8),
+                _buildReceiptRow('Semester', semester),
+                const SizedBox(height: 8),
+                _buildReceiptRow('Session', session),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          GlassContainer(
+            borderRadius: 16,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline,
+                    size: 16, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Hall tickets are released by college 3-5 days prior to exams after condonation clearance.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                children: [
-                  _buildReceiptRow('Hall Ticket No', widget.rollNo,
-                      isHighlight: true),
-                  const Divider(color: Colors.white12, height: 20),
-                  _buildReceiptRow('Examination Type', examType),
-                  const SizedBox(height: 8),
-                  _buildReceiptRow('Semester', semester),
-                  const SizedBox(height: 8),
-                  _buildReceiptRow('Session', session),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF38BDF8).withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: const Color(0xFF38BDF8).withValues(alpha: 0.2),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline,
-                      size: 16, color: Color(0xFF38BDF8)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Hall tickets are released by college 3-5 days prior to exams after condonation clearance.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Colors.white.withValues(alpha: 0.75),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _launchPortal(
-                      'Student/StudentHallTicketDownloading.aspx');
-                },
-                child: const Text('Download Hall Ticket from Portal'),
-              ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 18),
+          _buildGlassPrimaryButton(
+            label: 'Download Hall Ticket on Portal',
+            icon: Icons.download_rounded,
+            onTap: () {
+              Navigator.pop(ctx);
+              _launchPortal('Student/StudentHallTicketDownloading.aspx');
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1337,261 +1212,152 @@ Official Computer-Generated Receipt (hitamexams.org)
       {'code': '22MC1HS02', 'sub': 'Environmental Science', 'grade': 'CP', 'cr': '--', 'status': 'PASS'},
     ];
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
+    _showExamGlassSheet(
+      maxHeightFactor: 0.82,
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: -0.2,
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(22),
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.82,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+          const SizedBox(height: 3),
+          Text(
+            '${widget.rollNo} • Sem-wise Grade Sheet',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.white.withValues(alpha: 0.6),
             ),
-            const SizedBox(height: 18),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${widget.rollNo} • Sem-wise Grade Sheet',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.65),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Expanded(
-              child: ListView.separated(
-                itemCount: sampleMarks.length,
-                separatorBuilder: (context, index) => const SizedBox(height: 8),
-                itemBuilder: (context, i) {
-                  final m = sampleMarks[i];
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.06),
+          ),
+          const SizedBox(height: 16),
+          Expanded(
+            child: ListView.separated(
+              itemCount: sampleMarks.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final m = sampleMarks[i];
+                return GlassContainer(
+                  borderRadius: 18,
+                  padding: const EdgeInsets.all(13),
+                  child: Row(
+                    children: [
+                      GlassCapsulePill(
+                        label: m['grade']!,
+                        textColor: const Color(0xFFC084FC),
+                        fontSize: 13.5,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 8),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color:
-                                const Color(0xFFA855F7).withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Center(
-                            child: Text(
-                              m['grade']!,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              m['sub']!,
                               style: const TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFFA855F7),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                m['sub']!,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${m['code']} • Credits: ${m['cr']}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.white.withValues(alpha: 0.55),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '${m['code']} • Credits: ${m['cr']}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.white.withValues(alpha: 0.55),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            color:
-                                const Color(0xFF10B981).withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            m['status']!,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF34D399),
                             ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                      ),
+                      GlassCapsulePill(
+                        label: m['status']!,
+                        textColor: const Color(0xFF34D399),
+                        fontSize: 10,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                      ),
+                    ],
                   ),
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _launchPortal('Student/OverallMarksSemwise.aspx');
-                },
-                child: const Text('Open Official Grade Card on Portal'),
-              ),
+                );
+              },
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 14),
+          _buildGlassPrimaryButton(
+            label: 'Open Grade Card on Portal',
+            icon: Icons.open_in_new_rounded,
+            onTap: () {
+              Navigator.pop(ctx);
+              _launchPortal('Student/OverallMarksSemwise.aspx');
+            },
+          ),
+        ],
       ),
     );
   }
 
   void _openTimeTableViewer(String title, {required bool isRegular}) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
-          ),
-        ),
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+    _showExamGlassSheet(
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              letterSpacing: -0.2,
             ),
-            const SizedBox(height: 18),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'HITAM Autonomous Examination Schedule',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.white.withValues(alpha: 0.6),
+            ),
+          ),
+          const SizedBox(height: 16),
+          GlassContainer(
+            borderRadius: 20,
+            padding: const EdgeInsets.all(16),
+            child: Column(
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'HITAM Autonomous Examination Schedule',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.65),
-                  ),
-                ),
+                _buildReceiptRow('Examination Stream',
+                    isRegular ? 'Regular B.Tech' : 'Supplementary B.Tech'),
+                const Divider(color: Colors.white12, height: 20),
+                _buildReceiptRow('Forenoon Session (FN)', '10:00 AM – 01:00 PM',
+                    isHighlight: true),
+                const SizedBox(height: 8),
+                _buildReceiptRow(
+                    'Afternoon Session (AN)', '02:00 PM – 05:00 PM'),
               ],
             ),
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                children: [
-                  _buildReceiptRow('Examination Stream',
-                      isRegular ? 'Regular B.Tech' : 'Supplementary B.Tech'),
-                  const Divider(color: Colors.white12, height: 20),
-                  _buildReceiptRow(
-                      'Forenoon Session (FN)', '10:00 AM – 01:00 PM',
-                      isHighlight: true),
-                  const SizedBox(height: 8),
-                  _buildReceiptRow(
-                      'Afternoon Session (AN)', '02:00 PM – 05:00 PM'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _launchPortal('Student/ExternalTimeTable.aspx');
-                },
-                child: const Text('View Official Time Table on Portal'),
-              ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 18),
+          _buildGlassPrimaryButton(
+            label: 'View Time Table on Portal',
+            icon: Icons.open_in_new_rounded,
+            onTap: () {
+              Navigator.pop(ctx);
+              _launchPortal('Student/ExternalTimeTable.aspx');
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1604,7 +1370,7 @@ Official Computer-Generated Receipt (hitamexams.org)
       background: const ChalkflowGeometry(
         backgroundColor: Colors.black,
         inkColor: Color(0xFFF2F2F2),
-        inkOpacity: 0.45,
+        inkOpacity: 0.15,
         speed: 24.0,
       ),
       appBar: FrostedGlassAppBar(
@@ -1877,7 +1643,8 @@ Official Computer-Generated Receipt (hitamexams.org)
                       height: 24,
                       child: Checkbox(
                         value: _rememberPassword,
-                        activeColor: const Color(0xFF2563EB),
+                        activeColor: const Color(0xFF38BDF8),
+                        checkColor: Colors.black,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(5),
                         ),
@@ -1910,57 +1677,53 @@ Official Computer-Generated Receipt (hitamexams.org)
                 // Login Submit Button
                 SizedBox(
                   width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: _isLoggingIn ? null : _handleLogin,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      elevation: 0,
-                    ),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      child: _isLoggingIn
-                          ? const Row(
-                              key: ValueKey('logging_in'),
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
-                                    color: Colors.white,
+                  child: LiquidGlassPill(
+                    borderRadius: 22,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 15),
+                    onTap: _isLoggingIn ? null : _handleLogin,
+                    child: Center(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        child: _isLoggingIn
+                            ? const Row(
+                                key: ValueKey('logging_in'),
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
                                   ),
-                                ),
-                                SizedBox(width: 10),
-                                Text(
-                                  'Logging in...',
-                                  style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white,
-                                    letterSpacing: 0.1,
+                                  SizedBox(width: 10),
+                                  Text(
+                                    'Logging in...',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                      letterSpacing: 0.1,
+                                    ),
                                   ),
+                                ],
+                              )
+                            : const Text(
+                                'Login to HITAM Exam',
+                                key: ValueKey('login_idle'),
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: 0.2,
                                 ),
-                              ],
-                            )
-                          : const Text(
-                              'Login to HITAM Exam',
-                              key: ValueKey('login_idle'),
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                                letterSpacing: 0.2,
                               ),
-                            ),
+                      ),
                     ),
                   ),
                 ),
@@ -2114,26 +1877,12 @@ Official Computer-Generated Receipt (hitamexams.org)
             overflow: TextOverflow.ellipsis,
           ),
           if (sem.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 2.5,
-              ),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                sem,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.white.withValues(alpha: 0.65),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+            const SizedBox(height: 10),
+            GlassCapsulePill(
+              label: sem,
+              isSubtle: true,
+              fontSize: 11,
+              textColor: Colors.white.withValues(alpha: 0.8),
             ),
           ],
         ],
@@ -2512,114 +2261,182 @@ Official Computer-Generated Receipt (hitamexams.org)
     );
   }
 
-  void _showNotificationDetail(HitamExamNotification n) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F1522),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.12),
-            width: 1,
+  Widget _buildCircularBody(HitamExamNotification n) {
+    final text = n.formattedMessage;
+    final lines = text
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    final List<String> narrativeLines = [];
+    final List<({String label, String value})> scheduleRows = [];
+    String sectionHeading = '';
+
+    for (final line in lines) {
+      if (line.toLowerCase() == 'exam registration' ||
+          line.toLowerCase() == 'exam registration:') {
+        sectionHeading = 'Exam Registration';
+        continue;
+      }
+      if (line.startsWith('• ')) {
+        final content = line.substring(2).trim();
+        final dateMatch = RegExp(
+                r'^(.+?)[:\-\s]+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\s*$')
+            .firstMatch(content);
+        if (dateMatch != null) {
+          final label = dateMatch
+              .group(1)!
+              .replaceAll(RegExp(r'[:\-]+\s*$'), '')
+              .trim();
+          final dateVal = dateMatch.group(2)!.trim();
+          scheduleRows.add((label: label, value: dateVal));
+        } else {
+          scheduleRows.add((label: content, value: ''));
+        }
+      } else {
+        narrativeLines.add(line);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (narrativeLines.isNotEmpty)
+          GlassContainer(
+            borderRadius: 20,
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(
+              narrativeLines.join('\n'),
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+                height: 1.45,
+              ),
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
+        if (scheduleRows.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          GlassContainer(
+            borderRadius: 20,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    n.notificationNo.isNotEmpty
-                        ? 'Notification #${n.notificationNo}'
-                        : 'Exam Circular',
-                    style: const TextStyle(
-                      fontSize: 17,
+                if (sectionHeading.isNotEmpty) ...[
+                  Text(
+                    sectionHeading.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      letterSpacing: 0.8,
+                      color: Colors.white.withValues(alpha: 0.58),
                     ),
                   ),
-                ),
-                Text(
-                  n.date,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.6),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.5,
-              ),
-              child: SingleChildScrollView(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.08),
-                    ),
-                  ),
-                  child: SelectableText(
-                    n.formattedMessage,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Colors.white,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.copy_rounded, size: 16),
-                    label: const Text('Copy Circular Text'),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: n.message));
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Copied to clipboard')),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
+                  Divider(
+                      height: 20, color: Colors.white.withValues(alpha: 0.08)),
+                ],
+                for (int i = 0; i < scheduleRows.length; i++) ...[
+                  if (scheduleRows[i].value.isNotEmpty)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            scheduleRows[i].label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontWeight: FontWeight.w500,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          scheduleRows[i].value,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    SelectableText(
+                      scheduleRows[i].label,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: Colors.white,
+                        height: 1.4,
                       ),
                     ),
-                  ),
-                ),
+                  if (i < scheduleRows.length - 1)
+                    Divider(
+                        height: 18, color: Colors.white.withValues(alpha: 0.06)),
+                ],
               ],
             ),
-          ],
-        ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _showNotificationDetail(HitamExamNotification n) {
+    _showExamGlassSheet(
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSheetHandle(),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  n.notificationNo.isNotEmpty
+                      ? 'Notification #${n.notificationNo}'
+                      : 'Exam Circular',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              if (n.date.isNotEmpty)
+                GlassCapsulePill(
+                  label: n.date,
+                  isSubtle: true,
+                  fontSize: 11.5,
+                  textColor: Colors.white.withValues(alpha: 0.85),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Flexible(
+            child: SingleChildScrollView(
+              child: _buildCircularBody(n),
+            ),
+          ),
+          const SizedBox(height: 18),
+          _buildGlassPrimaryButton(
+            label: 'Copy Circular Text',
+            icon: Icons.copy_rounded,
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: n.message));
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Copied to clipboard')),
+              );
+            },
+          ),
+        ],
       ),
     );
   }

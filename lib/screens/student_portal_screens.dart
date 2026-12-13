@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/hitam_auth_service.dart';
 import '../services/hitam_scraper_service.dart';
+import '../services/notification_service.dart';
 import '../widgets/student_photo_widget.dart';
 import '../widgets/glass_components.dart';
 
@@ -1582,7 +1583,21 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
 
     try {
       final scraper = HitamScraperService();
+      final roll = HitamAuthService().activeUserId;
+      if (scraper.latestAttendanceReport == null &&
+          roll != null &&
+          roll.isNotEmpty) {
+        try {
+          await scraper.fetchStudentAttendanceReport(roll);
+        } catch (_) {}
+      }
       final report = await scraper.fetchStudentTimeTable();
+      if (report != null && report.schedules.isNotEmpty) {
+        unawaited(NotificationService().scheduleTimetablePeriodReminders(
+          report,
+          rollNo: roll,
+        ));
+      }
       if (mounted) {
         setState(() {
           _ttReport = report ?? scraper.latestTimeTable ?? _ttReport;
@@ -1606,6 +1621,23 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
     final clean = code.trim();
     final upper = clean.toUpperCase();
 
+    final match = _ttReport?.allocations.firstWhere(
+      (a) => a.code.toLowerCase().trim() == clean.toLowerCase(),
+      orElse: () => SubjectFacultyAllocation(code: clean, name: clean, facultyName: ''),
+    );
+    if (match != null &&
+        match.name.isNotEmpty &&
+        match.name.trim().toUpperCase() != upper) {
+      return match.name.trim();
+    }
+
+    final att = HitamScraperService().latestAttendanceReport?.subjects ?? [];
+    for (final s in att) {
+      if (s.subjectCode.trim().toUpperCase() == upper && s.subjectName.isNotEmpty) {
+        return s.subjectName.trim();
+      }
+    }
+
     const known = {
       'CV': 'Computer Vision',
       'NP': 'Network Programming',
@@ -1627,23 +1659,6 @@ class _StudentTimeTableScreenState extends State<StudentTimeTableScreen> {
       'FSWD LAB': 'Full Stack Web Development Lab',
     };
     if (known.containsKey(upper)) return known[upper]!;
-
-    final match = _ttReport?.allocations.firstWhere(
-      (a) => a.code.toLowerCase() == clean.toLowerCase(),
-      orElse: () => SubjectFacultyAllocation(code: clean, name: clean, facultyName: ''),
-    );
-    if (match != null &&
-        match.name.isNotEmpty &&
-        match.name.trim().toUpperCase() != upper) {
-      return match.name.trim();
-    }
-
-    final att = HitamScraperService().latestAttendanceReport?.subjects ?? [];
-    for (final s in att) {
-      if (s.subjectCode.trim().toUpperCase() == upper && s.subjectName.isNotEmpty) {
-        return s.subjectName.trim();
-      }
-    }
 
     return clean;
   }

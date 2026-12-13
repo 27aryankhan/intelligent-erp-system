@@ -64,57 +64,86 @@ class _IntelligentERPState extends State<IntelligentERP>
   @override
   void initState() {
     super.initState();
+    NotificationService().setAppForeground(true);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // Request notifications permission after Activity has mounted
       await NotificationService().requestPermissions();
+
+      // Handle notification tap that cold-launched the app from terminated state
+      final pendingPayload = NotificationService().consumePendingLaunchPayload();
+      if (pendingPayload != null && pendingPayload.isNotEmpty) {
+        if (HitamAuthService().activeUserId == null &&
+            HitamAuthService().activeRole == null) {
+          await Future.delayed(const Duration(milliseconds: 800));
+        }
+        if (mounted) {
+          _routeNotificationPayload(pendingPayload);
+        }
+      }
     });
 
     _notificationSubscription =
         NotificationService().onNotificationTap.listen((payload) {
       if (payload == null || payload.isEmpty) return;
-      final context = appNavigatorKey.currentContext;
-      if (context == null) return;
-
-      final p = payload.toLowerCase();
-      if (p.contains('fee')) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const ParentFeeDetailsScreen()),
-        );
-      } else if (p.contains('attendance')) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const AttendanceDetailsScreen()),
-        );
-      } else {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => NotificationsScreen(
-              initialRole: NotificationService().currentRole,
-            ),
-          ),
-        );
-      }
+      _routeNotificationPayload(payload);
     });
+  }
+
+  void _routeNotificationPayload(String payload) {
+    final context = appNavigatorKey.currentContext;
+    if (context == null) return;
+
+    final p = payload.toLowerCase();
+    final role = (HitamAuthService().activeRole?.name ??
+            NotificationService().currentRole)
+        .toLowerCase();
+
+    if (p.contains('timetable') || p.contains('period')) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const StudentTimeTableScreen()),
+      );
+    } else if (p.contains('fee')) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => role == 'parent'
+              ? const ParentFeeDetailsScreen()
+              : const StudentFeeDetailsScreen(),
+        ),
+      );
+    } else if (p.contains('attendance')) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AttendanceDetailsScreen()),
+      );
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => NotificationsScreen(
+            initialRole: NotificationService().currentRole,
+          ),
+        ),
+      );
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // When user re-enters or switches back to app, silently sync all student data
+      // Keep app silent on resume while silently syncing all student data
+      NotificationService().setAppForeground(true);
       NotificationService().syncAllStudentDataNow();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      // Immediate push on minimize:
-      // 1. Immediately evaluate and push alerts (shortage, fees, current period) to notification shade
+    } else if (state == AppLifecycleState.paused) {
+      NotificationService().setAppForeground(false);
+      // Evaluate alerts (debounced in NotificationService) and schedule background sync
       NotificationService().pushImmediateMinimizeAlerts();
-      // 2. Schedule background WorkManager task and alarms for continued sync when app is killed
       BackgroundService().triggerImmediateSync();
       BackgroundService().checkAndScheduleIfLoggedIn();
+    } else if (state == AppLifecycleState.detached) {
+      NotificationService().setAppForeground(false);
     }
   }
 
@@ -497,9 +526,8 @@ class _LoginPageState extends State<LoginPage> {
         await BackgroundService().registerAttendanceSyncTask();
 
         if (report != null) {
-          await NotificationService().pushAttendanceSummaryNotification(report);
-          await NotificationService().checkShortageWarning(report, force: true);
-          await NotificationService().checkAndNotifyAttendance(report);
+          await NotificationService()
+              .checkAndNotifyAttendance(report, suppressOsNotification: true);
         } else {
           unawaited(NotificationService().syncAttendanceNow());
         }
@@ -1343,8 +1371,8 @@ class _StudentDashboardState extends State<StudentDashboard> {
       year = rep.semester;
       attendance = rep.overallPercentage;
       isLoading = false;
-      NotificationService().checkAndNotifyAttendance(rep);
-      NotificationService().checkShortageWarning(rep);
+      NotificationService()
+          .checkAndNotifyAttendance(rep, suppressOsNotification: true);
     }
 
     // Real-time listener: instantly reflect any background or live WebPros changes
@@ -1367,11 +1395,6 @@ class _StudentDashboardState extends State<StudentDashboard> {
       final rollNo = widget.studentId ?? HitamAuthService().activeUserId;
       if (rollNo != null && rollNo.isNotEmpty) {
         NotificationService().startAttendanceWatcher(rollNo);
-        final rep = widget.initialReport ?? HitamScraperService().latestAttendanceReport;
-        if (rep != null) {
-          await NotificationService().pushAttendanceSummaryNotification(rep);
-          await NotificationService().checkShortageWarning(rep);
-        }
 
         // Stagger non-critical background cache pre-warming so initial scroll stays at 60/120fps
         _prewarmTimer?.cancel();
@@ -1443,9 +1466,8 @@ class _StudentDashboardState extends State<StudentDashboard> {
             await prefs.setInt('hitam_student_held', liveReport.totalHeld);
             await prefs.setInt('hitam_student_attended', liveReport.totalAttended);
           } catch (_) {}
-          NotificationService().checkAndNotifyAttendance(liveReport);
-          NotificationService().checkShortageWarning(liveReport);
-          NotificationService().pushAttendanceSummaryNotification(liveReport);
+          NotificationService()
+              .checkAndNotifyAttendance(liveReport, suppressOsNotification: true);
           return;
         }
       } catch (_) {}
@@ -2785,8 +2807,8 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
     }).toList();
     isLoading = false;
     errorMessage = '';
-    NotificationService().checkAndNotifyAttendance(rep);
-    NotificationService().pushAttendanceSummaryNotification(rep);
+    NotificationService()
+        .checkAndNotifyAttendance(rep, suppressOsNotification: true);
   }
 
   Future<void> fetchAttendanceData() async {
@@ -4228,11 +4250,28 @@ class NotificationBellIcon extends StatefulWidget {
 
 class _NotificationBellIconState extends State<NotificationBellIcon> {
   int unreadCount = 0;
+  StreamSubscription<void>? _inboxSubscription;
+  StreamSubscription<StudentAttendanceReport>? _attendanceSubscription;
 
   @override
   void initState() {
     super.initState();
+    _inboxSubscription =
+        NotificationService().onNotificationsChanged.listen((_) {
+      fetchUnreadCount();
+    });
+    _attendanceSubscription =
+        NotificationService().onAttendanceUpdated.listen((_) {
+      fetchUnreadCount();
+    });
     fetchUnreadCount();
+  }
+
+  @override
+  void dispose() {
+    _inboxSubscription?.cancel();
+    _attendanceSubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -4244,44 +4283,98 @@ class _NotificationBellIconState extends State<NotificationBellIcon> {
   }
 
   Future<void> fetchUnreadCount() async {
+    final effectiveRole =
+        (widget.role ?? NotificationService().currentRole).toLowerCase();
+    final effectiveUser =
+        widget.userId ?? NotificationService().currentUserId;
+
+    int localUnread = 0;
+    bool hasLocalShortage = false;
+    bool hasLocalFee = false;
+
     try {
-      final effectiveRole = (widget.role ?? NotificationService().currentRole).toLowerCase();
-      final effectiveUser = widget.userId ?? NotificationService().currentUserId;
+      final readLocalIds = await NotificationService().getReadLocalAlertIds();
+      if (effectiveRole == 'student' || effectiveRole == 'parent') {
+        final prefs = await SharedPreferences.getInstance();
+        final roll = effectiveUser.isNotEmpty
+            ? effectiveUser
+            : (HitamAuthService().activeUserId ??
+                prefs.getString('hitam_user_id') ??
+                '');
+
+        final scraper = HitamScraperService();
+        final livePct = scraper.latestAttendanceReport?.overallPercentage;
+        final liveHeld = scraper.latestAttendanceReport?.totalHeld;
+        final pct = livePct ?? prefs.getDouble('hitam_student_percentage');
+        final held = liveHeld ?? (prefs.getInt('hitam_student_held') ?? 0);
+
+        if (roll.isNotEmpty && held > 0 && pct != null && pct < 75.0) {
+          hasLocalShortage = true;
+          final shortageId = effectiveRole == 'parent'
+              ? 'notif_parent_shortage_$roll'
+              : 'notif_shortage_$roll';
+          if (!readLocalIds.contains(shortageId)) {
+            localUnread++;
+          }
+        }
+
+        final feeReport = scraper.latestFeeReport;
+        if (roll.isNotEmpty && feeReport != null && feeReport.totalDue > 0) {
+          hasLocalFee = true;
+          final feeId = 'notif_fee_due_${roll}_${feeReport.totalDue.toInt()}';
+          if (!readLocalIds.contains(feeId)) {
+            localUnread++;
+          }
+        }
+      }
+
       final res = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/api/notifications?role=$effectiveRole&userId=$effectiveUser'))
+          .get(Uri.parse(
+              '${ApiConfig.baseUrl}/api/notifications?role=$effectiveRole&userId=$effectiveUser'))
           .timeout(const Duration(seconds: 4));
+
+      int remoteUnread = 0;
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final list = (data['notifications'] as List?) ?? [];
-        final realList = list.where((n) {
-          if (n is! Map) return false;
+        for (final n in list) {
+          if (n is! Map) continue;
           final id = (n['id'] ?? '').toString();
-          if (RegExp(r'^NOTIF_[A-Z_]+_\d{3}$').hasMatch(id)) return false;
+          if (RegExp(r'^NOTIF_[A-Z_]+_\d{3}$').hasMatch(id)) continue;
           final title = (n['title'] ?? '').toString();
           if (title == 'Project Milestone Review & Code Submission' ||
               title == 'Campus Placement Registration Open') {
-            return false;
+            continue;
           }
-          return true;
-        }).toList();
-        int count = realList.where((n) => n['isRead'] != true && n['is_read'] != true).length;
-        if (count == 0 && (effectiveRole == 'student' || effectiveRole == 'parent')) {
-          final prefs = await SharedPreferences.getInstance();
-          final pct = prefs.getDouble('hitam_student_percentage');
-          if (pct != null && pct < 75.0) {
-            count = 1;
+          final tLower = (n['type'] ?? '').toString().toLowerCase();
+          final titleLower = title.toLowerCase();
+          if (hasLocalShortage &&
+              (tLower == 'attendance' || titleLower.contains('attendance'))) {
+            continue;
           }
-        }
-        if (mounted) {
-          setState(() {
-            unreadCount = count;
-          });
+          if (hasLocalFee &&
+              (tLower == 'fee' || titleLower.contains('pending college fees'))) {
+            continue;
+          }
+          final bool alreadyRead = n['isRead'] == true ||
+              n['is_read'] == true ||
+              readLocalIds.contains(id);
+          if (!alreadyRead) {
+            remoteUnread++;
+          }
         }
       }
-    } catch (_) {
+
       if (mounted) {
         setState(() {
-          unreadCount = 0;
+          unreadCount = localUnread + remoteUnread;
+        });
+      }
+    } catch (_) {
+      // Fall back to computed local unread count if backend is unreachable
+      if (mounted) {
+        setState(() {
+          unreadCount = localUnread;
         });
       }
     }
@@ -4510,6 +4603,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      final readLocalIds = await NotificationService().getReadLocalAlertIds();
       final scraper = HitamScraperService();
 
       String roll = (HitamAuthService().activeUserId ?? '').trim();
@@ -4525,11 +4619,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final cachedHeld = prefs.getInt('hitam_student_held') ?? 0;
       final cachedAttended = prefs.getInt('hitam_student_attended') ?? 0;
       final cachedBranch = prefs.getString('hitam_student_branch') ?? '';
-
-      // Trigger native notification push evaluation in background
-      if (roll.isNotEmpty && activeRole == 'student') {
-        unawaited(NotificationService().checkAndNotifyAllStudentAlerts(roll));
-      }
 
       // =======================================================================
       // 1. ATTENDANCE ALERT (Strictly 0 - 74.99% low attendance per requirement)
@@ -4574,8 +4663,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               : 'Attend upcoming classes to reach 75%.';
 
           if (activeRole == 'student') {
+            final alertId = 'notif_shortage_$roll';
             alerts.add({
-              'id': 'notif_shortage_$roll',
+              'id': alertId,
               'userId': roll,
               'targetRole': 'student',
               'senderRole': 'admin',
@@ -4585,13 +4675,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               'type': 'attendance',
               'targetScreen': 'attendance',
               'priority': 'urgent',
-              'isRead': false,
+              'isRead': readLocalIds.contains(alertId),
               'timeAgo': 'Active Alert',
             });
           } else if (activeRole == 'parent') {
             final name = studentName.isNotEmpty ? studentName : roll;
+            final alertId = 'notif_parent_shortage_$roll';
             alerts.add({
-              'id': 'notif_parent_shortage_$roll',
+              'id': alertId,
               'userId': roll,
               'targetRole': 'parent',
               'senderRole': 'admin',
@@ -4601,7 +4692,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               'type': 'attendance',
               'targetScreen': 'attendance',
               'priority': 'urgent',
-              'isRead': false,
+              'isRead': readLocalIds.contains(alertId),
               'timeAgo': 'Action Required',
             });
           }
@@ -4625,8 +4716,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ? unpaid.map((i) => '${i.feeName}: ₹${i.due.toStringAsFixed(0)} due').join('\n• ')
             : 'Total Outstanding: ₹${due.toStringAsFixed(0)}';
 
+        final feeId = 'notif_fee_due_${roll}_${due.toInt()}';
         alerts.add({
-          'id': 'notif_fee_due_${roll}_${due.toInt()}',
+          'id': feeId,
           'userId': roll,
           'targetRole': activeRole,
           'senderRole': 'admin',
@@ -4637,7 +4729,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           'type': 'fee',
           'targetScreen': 'fees',
           'priority': 'urgent',
-          'isRead': false,
+          'isRead': readLocalIds.contains(feeId),
           'timeAgo': 'Payment Required',
         });
       }
@@ -4686,11 +4778,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ((tRole == 'students_parents' || tRole == 'students_and_parents') &&
                       (activeRole == 'student' || activeRole == 'parent'));
               if (matchesActiveRole) {
-                final isAttendance = (norm['type'] ?? '').toString().toLowerCase() == 'attendance' ||
-                    (norm['title'] ?? '').toString().toLowerCase().contains('attendance');
+                final typeLower = (norm['type'] ?? '').toString().toLowerCase();
+                final titleLower = (norm['title'] ?? '').toString().toLowerCase();
+                final isAttendance = typeLower == 'attendance' ||
+                    titleLower.contains('attendance');
                 if (isAttendance && combined.any((c) =>
                     (c['type'] ?? '').toString().toLowerCase() == 'attendance' ||
                     (c['title'] ?? '').toString().toLowerCase().contains('attendance'))) {
+                  continue;
+                }
+                final isFee = typeLower == 'fee' ||
+                    titleLower.contains('pending college fees');
+                if (isFee && combined.any((c) =>
+                    (c['type'] ?? '').toString().toLowerCase() == 'fee')) {
                   continue;
                 }
                 if (!combined.any((c) => c['id'] == norm['id'])) {
@@ -4720,9 +4820,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
     });
 
-    try {
-      await http.put(Uri.parse('${ApiConfig.baseUrl}/api/notifications/$id/read'));
-    } catch (_) {}
+    await NotificationService().markLocalAlertRead(id);
+
+    if (!id.startsWith('notif_')) {
+      try {
+        await http.put(Uri.parse('${ApiConfig.baseUrl}/api/notifications/$id/read'));
+      } catch (_) {}
+    }
   }
 
   Future<void> markAllAsRead() async {
@@ -4732,6 +4836,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       }
     });
 
+    for (final n in notifications) {
+      final id = (n['id'] ?? '').toString();
+      if (id.isNotEmpty) {
+        await NotificationService().markLocalAlertRead(id);
+      }
+    }
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('All $activeRole notifications marked as read.'),
@@ -5327,6 +5439,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ? 'Push update to students & parents'
                   : 'Dispatch college notification',
               onPressed: _openBroadcastDialog,
+            ),
+          if (notifications.any((n) => n['isRead'] != true))
+            FrostedAppBarAction(
+              icon: Icons.done_all_rounded,
+              tooltip: 'Mark all read',
+              onPressed: markAllAsRead,
             ),
           FrostedAppBarAction(
             icon: Icons.refresh_rounded,

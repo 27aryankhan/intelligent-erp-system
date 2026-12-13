@@ -24,6 +24,15 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   bool _isInitialized = false;
+  bool _isAppInForeground = false;
+
+  bool get isAppInForeground => _isAppInForeground;
+
+  /// Tracks whether the Flutter UI is currently open in the foreground so
+  /// routine notifications stay quiet while the user is actively using the app.
+  void setAppForeground(bool value) {
+    _isAppInForeground = value;
+  }
 
   // Stream controller to broadcast notification taps for deep linking
   final StreamController<String?> _payloadStreamController =
@@ -35,6 +44,109 @@ class NotificationService {
       StreamController<StudentAttendanceReport>.broadcast();
   Stream<StudentAttendanceReport> get onAttendanceUpdated =>
       _attendanceUpdateController.stream;
+
+  // Stream controller to refresh in-app unread notification badges
+  final StreamController<void> _notificationsChangedController =
+      StreamController<void>.broadcast();
+  Stream<void> get onNotificationsChanged =>
+      _notificationsChangedController.stream;
+
+  String? _pendingLaunchPayload;
+
+  /// Returns and clears any notification payload that cold-launched the app.
+  String? consumePendingLaunchPayload() {
+    final p = _pendingLaunchPayload;
+    _pendingLaunchPayload = null;
+    return p;
+  }
+
+  void notifyInboxChanged() {
+    if (!_notificationsChangedController.isClosed) {
+      _notificationsChangedController.add(null);
+    }
+  }
+
+  /// Deterministic FNV-1a 32-bit hash so notification & alarm IDs stay identical
+  /// across app restarts and WorkManager background isolates.
+  static int stableNotificationId(String key) {
+    int hash = 0x811c9dc5;
+    for (int i = 0; i < key.length; i++) {
+      hash ^= key.codeUnitAt(i);
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return (hash % 899999) + 100000;
+  }
+
+  /// Matches either short ('Mon') or full ('Monday') weekday strings.
+  static int? parseWeekday(String rawDay) {
+    final clean = rawDay.toLowerCase().trim();
+    if (clean.length < 3) return null;
+    switch (clean.substring(0, 3)) {
+      case 'mon':
+        return DateTime.monday;
+      case 'tue':
+        return DateTime.tuesday;
+      case 'wed':
+        return DateTime.wednesday;
+      case 'thu':
+        return DateTime.thursday;
+      case 'fri':
+        return DateTime.friday;
+      case 'sat':
+        return DateTime.saturday;
+      case 'sun':
+        return DateTime.sunday;
+      default:
+        return null;
+    }
+  }
+
+  static const String _readLocalIdsKey = 'read_local_notification_ids';
+  static const String _scheduledTimetableIdsKey = 'scheduled_timetable_notif_ids';
+  static const String _timetableSignaturePrefix = 'timetable_signature_';
+
+  /// Canonical fingerprint of a timetable so semester or period updates trigger
+  /// alarm rescheduling and clear stale cooldowns.
+  static String computeTimetableSignature(StudentTimeTableReport report) {
+    final headers = report.periodHeaders.map((h) => h.trim()).join('|');
+    final days = report.schedules
+        .map((d) =>
+            '${parseWeekday(d.day) ?? d.day.trim()}:${d.subjects.map((s) => s.trim().toUpperCase()).join(',')}')
+        .join(';');
+    final allocs = report.allocations
+        .map((a) =>
+            '${a.code.trim().toUpperCase()}=${a.name.trim()}|${a.facultyName.trim()}')
+        .toList()
+      ..sort();
+    return '$headers#$days#${allocs.join(';')}';
+  }
+
+  /// Marks a locally generated notification ID (e.g. shortage/fee alert) as read.
+  Future<void> markLocalAlertRead(String id) async {
+    if (id.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_readLocalIdsKey) ?? <String>[];
+      if (!list.contains(id)) {
+        list.add(id);
+        // Keep list bounded to recent 50 IDs
+        if (list.length > 50) {
+          list.removeRange(0, list.length - 50);
+        }
+        await prefs.setStringList(_readLocalIdsKey, list);
+      }
+      notifyInboxChanged();
+    } catch (_) {}
+  }
+
+  Future<Set<String>> getReadLocalAlertIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getStringList(_readLocalIdsKey) ?? <String>[]).toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
 
   static const String channelId = 'intelligent_erp_urgent_channel';
   static const String channelName = 'HITAM Campus Alerts & Deadlines';
@@ -98,9 +210,22 @@ class NotificationService {
         settings: initSettings,
         onDidReceiveNotificationResponse: (NotificationResponse response) {
           debugPrint('Notification clicked with payload: ${response.payload}');
-          _payloadStreamController.add(response.payload);
+          if (response.payload != null && response.payload!.isNotEmpty) {
+            _payloadStreamController.add(response.payload);
+          }
         },
       );
+
+      // Capture cold-start notification tap when app was terminated
+      try {
+        final launchDetails =
+            await _localNotifications.getNotificationAppLaunchDetails();
+        if (launchDetails != null &&
+            launchDetails.didNotificationLaunchApp &&
+            (launchDetails.notificationResponse?.payload?.isNotEmpty ?? false)) {
+          _pendingLaunchPayload = launchDetails.notificationResponse!.payload;
+        }
+      } catch (_) {}
 
       // Create Android Notification Channels with maximum priority
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -207,7 +332,14 @@ class NotificationService {
     required String body,
     String? payload,
     String type = 'general',
+    bool allowInForeground = false,
   }) async {
+    if (_isAppInForeground && !allowInForeground) {
+      notifyInboxChanged();
+      debugPrint('Notification suppressed while app is open: $title');
+      return;
+    }
+
     if (!_isInitialized) {
       await initialize();
     }
@@ -287,6 +419,7 @@ class NotificationService {
         notificationDetails: platformDetails,
         payload: payload ?? (isAttendance ? 'attendance' : type),
       );
+      notifyInboxChanged();
       debugPrint('Notification displayed: $cleanTitle');
     } catch (e) {
       debugPrint('Failed to show notification: $e');
@@ -345,13 +478,8 @@ class NotificationService {
     debugPrint(
         'NotificationService: Session updated -> Role: $_currentRole, User: $_currentUserId');
 
-    // Register role token with backend
-    registerDeviceToken(
-      userId: _currentUserId,
-      role: _currentRole,
-      email: _currentEmail,
-      token: 'token_${_currentRole}_${DateTime.now().millisecondsSinceEpoch}',
-    );
+    // Register stable device token with backend
+    _registerStableDeviceToken();
 
     // If student session, launch real-time attendance watcher
     if (_currentRole == 'student' && _currentUserId.isNotEmpty) {
@@ -364,11 +492,59 @@ class NotificationService {
     startRealtimePulse();
   }
 
+  Future<void> _registerStableDeviceToken() async {
+    String token;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const tokenKey = 'notification_device_token';
+      token = prefs.getString(tokenKey) ?? '';
+      if (token.isEmpty) {
+        token = 'device_${DateTime.now().millisecondsSinceEpoch}';
+        await prefs.setString(tokenKey, token);
+      }
+    } catch (_) {
+      token = 'token_${_currentRole}_${_currentUserId.isNotEmpty ? _currentUserId : 'anon'}';
+    }
+    await registerDeviceToken(
+      userId: _currentUserId,
+      role: _currentRole,
+      email: _currentEmail,
+      token: token,
+    );
+  }
+
+  /// Clears active notification watchers, pulse, and scheduled alarms on logout.
+  Future<void> clearSession() async {
+    stopAttendanceWatcher();
+    stopRealtimePulse();
+    _activeWatchingRoll = '';
+    _currentUserId = '';
+    _currentEmail = '';
+    _currentRole = 'student';
+    _presentedNotifIds.clear();
+    _lastMinimizeSyncAt = null;
+    try {
+      await _localNotifications.cancelAll();
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_scheduledTimetableIdsKey);
+      for (final k in prefs.getKeys().toList()) {
+        if (k.startsWith(_timetableSignaturePrefix) ||
+            k.startsWith('last_period_notif_')) {
+          await prefs.remove(k);
+        }
+      }
+    } catch (_) {}
+    notifyInboxChanged();
+  }
+
   // ===========================================================================
   // REAL-TIME STUDENT ATTENDANCE MONITORING & DIFF ENGINE
   // ===========================================================================
   Timer? _attendanceWatcherTimer;
   String _activeWatchingRoll = '';
+  DateTime? _lastMinimizeSyncAt;
 
   /// Start periodic background watcher for student attendance updates.
   /// Runs periodically while app is running, fetching the latest attendance
@@ -425,13 +601,20 @@ class NotificationService {
       if (report != null && report.subjects.isNotEmpty) {
         // Broadcast real-time live report immediately so UI screens update with 0ms delay
         _attendanceUpdateController.add(report);
+        if (_isAppInForeground) {
+          await checkAndNotifyAttendance(report, suppressOsNotification: true);
+          notifyInboxChanged();
+          return;
+        }
         await checkAndNotifyAttendance(report);
         // Check shortage warning (<75% attendance)
         await checkShortageWarning(report);
         // Automatically check if evening attendance summary should be pushed
         await checkAndPushEveningSummary(report);
+      } else if (_isAppInForeground) {
+        return;
       }
-      // Check unpaid fees and current period reminders independently
+      // Check unpaid fees and current period reminders independently (background only)
       await checkAndNotifyFees(roll);
       await checkAndNotifyCurrentPeriod();
     } catch (e) {
@@ -451,14 +634,22 @@ class NotificationService {
     await syncAttendanceNow();
     try {
       final scraper = HitamScraperService();
-      await Future.wait([
+      final results = await Future.wait([
         scraper.fetchStudentFees(roll),
         scraper.fetchStudentMarks(roll),
         scraper.fetchStudentTimeTable(),
         scraper.fetchStudentBacklogs(roll),
         scraper.fetchStudentAcademicRegister(roll),
       ]);
-      await checkAndNotifyAllStudentAlerts(roll);
+      final ttReport = results[2] as StudentTimeTableReport?;
+      if (ttReport != null && ttReport.schedules.isNotEmpty) {
+        await syncTimetableIfChanged(ttReport, rollNo: roll);
+      }
+      if (!_isAppInForeground) {
+        await checkAndNotifyAllStudentAlerts(roll);
+      } else {
+        notifyInboxChanged();
+      }
     } catch (_) {}
   }
 
@@ -476,6 +667,7 @@ class NotificationService {
     StudentAttendanceReport report, {
     bool force = false,
   }) async {
+    if (_isAppInForeground) return;
     // Only warn if classes have actually been held (>0) and attendance is below 75%
     if (report.totalHeld <= 0 || report.overallPercentage >= 75.0) {
       return;
@@ -504,8 +696,7 @@ class NotificationService {
         await prefs.setInt(lastNotifKey, nowMs);
         await prefs.setInt(lastHeldKey, report.totalHeld);
 
-        final int notifId =
-            ('shortage_${report.rollNo}'.hashCode).abs().remainder(100000);
+        final int notifId = stableNotificationId('shortage_${report.rollNo}');
 
         final classesNeeded = report.classesNeeded > 0
             ? 'Need to attend ${report.classesNeeded} consecutive classes to reach 75%.'
@@ -556,6 +747,7 @@ class NotificationService {
               'userId': report.rollNo,
             }),
           ).timeout(const Duration(seconds: 4));
+          notifyInboxChanged();
         } catch (_) {}
       }
     } catch (e) {
@@ -566,7 +758,7 @@ class NotificationService {
   /// Checks real-time fee dues and pushes an urgent notification if unpaid.
   /// If fees are fully paid and no due, no notification is pushed.
   Future<void> checkAndNotifyFees(String rollNo, {bool force = false}) async {
-    if (rollNo.isEmpty) return;
+    if (_isAppInForeground || rollNo.isEmpty) return;
     try {
       final scraper = HitamScraperService();
       StudentFeeReport? feeReport = scraper.latestFeeReport;
@@ -605,7 +797,7 @@ class NotificationService {
         await prefs.setInt(lastFeeNotifKey, nowMs);
         await prefs.setDouble(lastFeeDueKey, feeReport.totalDue);
 
-        final int notifId = ('fees_$rollNo'.hashCode).abs().remainder(100000);
+        final int notifId = stableNotificationId('fees_$rollNo');
         final dueStr = feeReport.totalDue.toStringAsFixed(0);
 
         final unpaidItems = feeReport.items.where((i) => i.due > 0).toList();
@@ -637,6 +829,7 @@ class NotificationService {
               'userId': rollNo,
             }),
           ).timeout(const Duration(seconds: 4));
+          notifyInboxChanged();
         } catch (_) {}
       }
     } catch (e) {
@@ -644,26 +837,131 @@ class NotificationService {
     }
   }
 
+  static const List<TimeOfDay> _defaultPeriodTimes = [
+    TimeOfDay(hour: 9, minute: 15), // Period 1 (09:15 - 10:15 AM)
+    TimeOfDay(hour: 10, minute: 15), // Period 2 (10:15 - 11:15 AM)
+    TimeOfDay(hour: 11, minute: 15), // Period 3 (11:15 AM - 12:15 PM)
+    TimeOfDay(hour: 13, minute: 0), // Period 4 (01:00 - 02:00 PM)
+    TimeOfDay(hour: 14, minute: 0), // Period 5 (02:00 - 03:00 PM)
+    TimeOfDay(hour: 15, minute: 0), // Period 6 (03:00 - 04:00 PM)
+  ];
+
+  /// Extracts period start time, duration, and label from timetable headers
+  /// with fallback to standard HITAM period timings.
+  ({TimeOfDay start, int durationMinutes, String timingLabel})
+      _parsePeriodTiming(List<String> periodHeaders, int periodIndex) {
+    final fallback = periodIndex < _defaultPeriodTimes.length
+        ? _defaultPeriodTimes[periodIndex]
+        : TimeOfDay(hour: (9 + periodIndex).clamp(0, 23), minute: 0);
+
+    int startHour = fallback.hour;
+    int startMin = fallback.minute;
+    int durationMins = 60;
+
+    if (periodIndex + 1 < periodHeaders.length) {
+      final hText = periodHeaders[periodIndex + 1];
+      final matches =
+          RegExp(r'(\d{1,2})[:.](\d{2})').allMatches(hText).toList();
+      if (matches.isNotEmpty) {
+        int h1 = int.parse(matches[0].group(1)!);
+        final m1 = int.parse(matches[0].group(2)!);
+        if (h1 < 8) h1 += 12; // 1:00 PM -> 13:00
+        startHour = h1.clamp(0, 23);
+        startMin = m1.clamp(0, 59);
+        if (matches.length > 1) {
+          int h2 = int.parse(matches[1].group(1)!);
+          final m2 = int.parse(matches[1].group(2)!);
+          if (h2 < 8) h2 += 12;
+          durationMins = (h2 * 60 + m2) - (startHour * 60 + startMin);
+          if (durationMins <= 0) durationMins = 60;
+        }
+      }
+    }
+
+    final headerLabel = (periodIndex + 1 < periodHeaders.length)
+        ? periodHeaders[periodIndex + 1].trim()
+        : '';
+    final timingLabel = headerLabel.isNotEmpty
+        ? headerLabel
+        : '${startHour.toString().padLeft(2, '0')}:${startMin.toString().padLeft(2, '0')}';
+
+    return (
+      start: TimeOfDay(hour: startHour, minute: startMin),
+      durationMinutes: durationMins,
+      timingLabel: timingLabel,
+    );
+  }
+
+  ({String subjectName, String facultyName}) _resolveSubjectAndFaculty(
+    StudentTimeTableReport report,
+    String code,
+  ) {
+    final cleanCode = code.trim();
+    final upperCode = cleanCode.toUpperCase();
+    String subName = '';
+    String facName = '';
+
+    for (final alloc in report.allocations) {
+      if (alloc.code.trim().toUpperCase() == upperCode) {
+        subName = alloc.name.trim();
+        facName = alloc.facultyName.trim();
+        break;
+      }
+    }
+
+    if (subName.isEmpty || subName.toUpperCase() == upperCode) {
+      final attSubjects =
+          HitamScraperService().latestAttendanceReport?.subjects ?? const [];
+      for (final s in attSubjects) {
+        if (s.subjectCode.trim().toUpperCase() == upperCode &&
+            s.subjectName.trim().isNotEmpty) {
+          subName = s.subjectName.trim();
+          break;
+        }
+      }
+    }
+
+    return (
+      subjectName: subName.isNotEmpty ? subName : cleanCode,
+      facultyName: facName.isNotEmpty ? facName : 'Department Faculty',
+    );
+  }
+
   /// Checks today's timetable period and pushes a reminder with subject and faculty name
   Future<void> checkAndNotifyCurrentPeriod({bool force = false}) async {
+    if (_isAppInForeground) return;
     try {
       final scraper = HitamScraperService();
       StudentTimeTableReport? ttReport = scraper.latestTimeTable;
-      if (ttReport == null) {
+      if (ttReport == null || force || scraper.isTimeTableStale()) {
         try {
-          ttReport = await scraper.fetchStudentTimeTable();
+          final fresh = await scraper
+              .fetchStudentTimeTable()
+              .timeout(const Duration(seconds: 10));
+          if (fresh != null && fresh.schedules.isNotEmpty) {
+            ttReport = fresh;
+            unawaited(syncTimetableIfChanged(fresh));
+          }
         } catch (_) {}
       }
 
       if (ttReport == null || ttReport.schedules.isEmpty) return;
 
       final now = DateTime.now();
-      final dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const dayNames = [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ];
       final currentDayName = dayNames[now.weekday - 1];
 
-      // Strict real-time day check: ONLY look for today's schedule (e.g. Wednesday classes on Wednesday)
+      // Match either short ('Mon') or full ('Monday') day labels from the scraper
       final matchingDays = ttReport.schedules.where(
-        (s) => s.day.toLowerCase().trim() == currentDayName.toLowerCase().trim(),
+        (s) => parseWeekday(s.day) == now.weekday,
       );
 
       if (matchingDays.isEmpty) {
@@ -678,61 +976,29 @@ class NotificationService {
       String targetSubjectCode = '';
       String targetTiming = '';
 
-      final defaultPeriodTimes = [
-        const TimeOfDay(hour: 9, minute: 15),  // Period 1 (09:15 - 10:15 AM)
-        const TimeOfDay(hour: 10, minute: 15), // Period 2 (10:15 - 11:15 AM)
-        const TimeOfDay(hour: 11, minute: 15), // Period 3 (11:15 AM - 12:15 PM)
-        const TimeOfDay(hour: 13, minute: 0),  // Period 4 (01:00 - 02:00 PM)
-        const TimeOfDay(hour: 14, minute: 0),  // Period 5 (02:00 - 03:00 PM)
-        const TimeOfDay(hour: 15, minute: 0),  // Period 6 (03:00 - 04:00 PM)
-      ];
-
       final currentMinutes = now.hour * 60 + now.minute;
 
       for (int i = 0; i < todaySchedule.subjects.length; i++) {
         final code = todaySchedule.subjects[i].trim();
-        if (code.isEmpty || code == '-' || code.toUpperCase() == 'LUNCH' || code.toUpperCase() == 'BREAK') {
+        final upper = code.toUpperCase();
+        if (code.isEmpty ||
+            code == '-' ||
+            code == '&nbsp;' ||
+            upper.contains('LUNCH') ||
+            upper == 'BREAK') {
           continue;
         }
 
-        int startHour = 9 + i;
-        int startMin = 15;
-        int durationMins = 60;
-
-        if (i < defaultPeriodTimes.length) {
-          startHour = defaultPeriodTimes[i].hour;
-          startMin = defaultPeriodTimes[i].minute;
-        }
-
-        if (i + 1 < ttReport.periodHeaders.length) {
-          final hText = ttReport.periodHeaders[i + 1];
-          final matches = RegExp(r'(\d{1,2})[:.](\d{2})').allMatches(hText).toList();
-          if (matches.isNotEmpty) {
-            int h1 = int.parse(matches[0].group(1)!);
-            final m1 = int.parse(matches[0].group(2)!);
-            if (h1 < 8) h1 += 12; // 1:00 PM -> 13:00
-            startHour = h1;
-            startMin = m1;
-            if (matches.length > 1) {
-              int h2 = int.parse(matches[1].group(1)!);
-              final m2 = int.parse(matches[1].group(2)!);
-              if (h2 < 8) h2 += 12;
-              durationMins = (h2 * 60 + m2) - (h1 * 60 + m1);
-              if (durationMins <= 0) durationMins = 60;
-            }
-          }
-        }
-
-        final periodStartMins = startHour * 60 + startMin;
-        final periodEndMins = periodStartMins + durationMins;
+        final timing = _parsePeriodTiming(ttReport.periodHeaders, i);
+        final periodStartMins = timing.start.hour * 60 + timing.start.minute;
+        final periodEndMins = periodStartMins + timing.durationMinutes;
 
         // Strictly check if current real time falls inside this period window (from 5 mins before start up to end)
-        if (currentMinutes >= (periodStartMins - 5) && currentMinutes < periodEndMins) {
+        if (currentMinutes >= (periodStartMins - 5) &&
+            currentMinutes < periodEndMins) {
           targetPeriodIndex = i;
           targetSubjectCode = code;
-          targetTiming = (i + 1 < ttReport.periodHeaders.length)
-              ? ttReport.periodHeaders[i + 1].trim()
-              : '${startHour.toString().padLeft(2, '0')}:${startMin.toString().padLeft(2, '0')}';
+          targetTiming = timing.timingLabel;
           break;
         }
       }
@@ -742,18 +1008,10 @@ class NotificationService {
         return;
       }
 
-      final alloc = ttReport.allocations.firstWhere(
-        (a) => a.code.toUpperCase() == targetSubjectCode.toUpperCase(),
-        orElse: () => SubjectFacultyAllocation(
-          code: targetSubjectCode,
-          name: targetSubjectCode,
-          facultyName: 'Department Faculty',
-        ),
-      );
-
+      final resolved = _resolveSubjectAndFaculty(ttReport, targetSubjectCode);
       final periodNum = targetPeriodIndex + 1;
-      final faculty = alloc.facultyName.isNotEmpty ? alloc.facultyName : 'Department Faculty';
-      final subName = alloc.name.isNotEmpty ? alloc.name : targetSubjectCode;
+      final faculty = resolved.facultyName;
+      final subName = resolved.subjectName;
 
       final prefs = await SharedPreferences.getInstance();
       final lastPeriodKey = 'last_period_notif_${currentDayName}_$periodNum';
@@ -770,7 +1028,7 @@ class NotificationService {
       if (shouldNotify) {
         await prefs.setInt(lastPeriodKey, nowMs);
 
-        final notifId = ('period_${currentDayName}_$periodNum'.hashCode).abs().remainder(100000);
+        final notifId = stableNotificationId('period_${now.weekday}_$periodNum');
 
         // Native push notification only — do not persist or store in notifications feed
         await showNotification(
@@ -847,6 +1105,12 @@ class NotificationService {
 
   /// Immediately evaluates and pushes notifications upon app minimize or being sent to background
   Future<void> pushImmediateMinimizeAlerts() async {
+    final now = DateTime.now();
+    if (_lastMinimizeSyncAt != null &&
+        now.difference(_lastMinimizeSyncAt!) < const Duration(seconds: 60)) {
+      return;
+    }
+
     String roll = _activeWatchingRoll.isNotEmpty
         ? _activeWatchingRoll
         : (HitamAuthService().activeUserId ?? '');
@@ -863,13 +1127,14 @@ class NotificationService {
 
     if (roll.isEmpty) return;
 
-    debugPrint('NotificationService: App minimized -> Triggering immediate alerts evaluation for $roll');
+    _lastMinimizeSyncAt = now;
+    debugPrint('NotificationService: App minimized -> Triggering alerts evaluation for $roll');
 
-    // 1. Evaluate attendance shortage, fees, and current timetable period
-    await checkAndNotifyAllStudentAlerts(roll, force: true);
+    // 1. Respect cooldowns so brief app switches do not spam duplicate alerts
+    await checkAndNotifyAllStudentAlerts(roll, force: false);
 
-    // 2. Ensure all upcoming period reminders are synced and active
-    unawaited(syncTimetableAndReminders());
+    // 2. Ensure upcoming period reminders stay synced if timetable changed
+    unawaited(syncTimetableAndReminders(onlyIfChanged: true));
   }
 
   // ===========================================================================
@@ -985,6 +1250,7 @@ class NotificationService {
     StudentAttendanceReport report, {
     bool force = false,
   }) async {
+    if (_isAppInForeground) return;
     final rollNo = report.rollNo.isNotEmpty
         ? report.rollNo
         : (HitamAuthService().activeUserId ?? 'student');
@@ -1018,7 +1284,7 @@ class NotificationService {
     if (missedToday < 0) missedToday = 0;
 
     final int notifId =
-        ('evening_summary_${rollNo}_$dateKey'.hashCode).abs().remainder(100000);
+        stableNotificationId('evening_summary_${rollNo}_$dateKey');
 
     String title;
     String body;
@@ -1051,10 +1317,19 @@ class NotificationService {
     final now = DateTime.now();
     if (now.hour < 16 || now.hour >= 22) return;
 
-    final roll = HitamAuthService().activeUserId ?? '';
+    String roll = _activeWatchingRoll.isNotEmpty
+        ? _activeWatchingRoll
+        : (HitamAuthService().activeUserId ?? '');
+    if (roll.isEmpty) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        roll = prefs.getString('hitam_user_id') ?? '';
+      } catch (_) {}
+    }
     if (roll.isEmpty) return;
 
     try {
+      await HitamAuthService().ensureAuthenticated();
       final scraper = HitamScraperService();
       final report = await scraper.fetchStudentAttendanceReport(roll);
       if (report != null && report.subjects.isNotEmpty) {
@@ -1100,76 +1375,91 @@ class NotificationService {
       await cacheFacultyAllocations(studentId, report.allocations);
     }
 
-    final dayMap = {
-      'mon': DateTime.monday,
-      'tue': DateTime.tuesday,
-      'wed': DateTime.wednesday,
-      'thu': DateTime.thursday,
-      'fri': DateTime.friday,
-      'sat': DateTime.saturday,
-      'sun': DateTime.sunday,
-    };
+    // Cancel previously scheduled timetable & summary alarms (including legacy IDs
+    // from older app builds or previous 6-month semesters) before re-registering.
+    try {
+      final pending = await _localNotifications.pendingNotificationRequests();
+      for (final req in pending) {
+        if (req.payload == 'timetable' || req.id == 88888) {
+          try {
+            await _localNotifications.cancel(id: req.id);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
 
-    // Standard HITAM College Period Timings
-    // 3 morning classes, lunch 12:15 PM - 1:00 PM, 3 afternoon classes (6 periods total)
-    final defaultPeriodTimes = [
-      const TimeOfDay(hour: 9, minute: 15),  // Period 1 (09:15 - 10:15 AM)
-      const TimeOfDay(hour: 10, minute: 15), // Period 2 (10:15 - 11:15 AM)
-      const TimeOfDay(hour: 11, minute: 15), // Period 3 (11:15 AM - 12:15 PM)
-      // LUNCH: 12:15 PM - 01:00 PM
-      const TimeOfDay(hour: 13, minute: 0),  // Period 4 (01:00 - 02:00 PM)
-      const TimeOfDay(hour: 14, minute: 0),  // Period 5 (02:00 - 03:00 PM)
-      const TimeOfDay(hour: 15, minute: 0),  // Period 6 (03:00 - 04:00 PM)
-    ];
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      final oldIds = prefs.getStringList(_scheduledTimetableIdsKey) ?? <String>[];
+      for (final rawId in oldIds) {
+        final parsed = int.tryParse(rawId);
+        if (parsed != null) {
+          try {
+            await _localNotifications.cancel(id: parsed);
+          } catch (_) {}
+        }
+      }
+
+      // Reset stale period cooldowns whenever the timetable changes across semesters
+      final sigKey = '$_timetableSignaturePrefix$studentId';
+      final newSig = computeTimetableSignature(report);
+      if (prefs.getString(sigKey) != newSig) {
+        final periodKeys = prefs
+            .getKeys()
+            .where((k) => k.startsWith('last_period_notif_'))
+            .toList();
+        for (final k in periodKeys) {
+          await prefs.remove(k);
+        }
+        await prefs.setString(sigKey, newSig);
+      }
+    } catch (_) {}
+
+    // Determine Android schedule mode safely (Android 13/14/15+ exact alarm gate)
+    AndroidScheduleMode androidMode = AndroidScheduleMode.exactAllowWhileIdle;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final androidImpl = _localNotifications.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        final bool? canExact = await androidImpl?.canScheduleExactNotifications();
+        if (canExact == false) {
+          androidMode = AndroidScheduleMode.inexactAllowWhileIdle;
+        }
+      } catch (_) {
+        androidMode = AndroidScheduleMode.inexactAllowWhileIdle;
+      }
+    }
 
     int scheduledCount = 0;
+    final List<String> newScheduledIds = <String>[];
 
     for (var daySchedule in report.schedules) {
-      final dayKey = daySchedule.day.toLowerCase().trim();
-      final targetWeekday = dayMap[dayKey];
+      final targetWeekday = parseWeekday(daySchedule.day);
       if (targetWeekday == null || targetWeekday == DateTime.sunday) continue;
 
       for (int i = 0; i < daySchedule.subjects.length; i++) {
         final code = daySchedule.subjects[i].trim();
+        final upperCode = code.toUpperCase();
         if (code.isEmpty ||
             code == '-' ||
             code == '&nbsp;' ||
-            code.toLowerCase().contains('lunch')) {
+            upperCode.contains('LUNCH') ||
+            upperCode == 'BREAK') {
           continue;
         }
 
-        // Resolve subject name and faculty name
-        String subName = code;
-        String facName = 'Faculty Department';
-        for (var alloc in report.allocations) {
-          if (alloc.code.toLowerCase().trim() == code.toLowerCase().trim()) {
-            subName = alloc.name;
-            facName = alloc.facultyName;
-            break;
-          }
-        }
+        final resolved = _resolveSubjectAndFaculty(report, code);
+        final subName = resolved.subjectName;
+        final facName = resolved.facultyName;
 
-        // Determine period start time
-        TimeOfDay periodTime = i < defaultPeriodTimes.length
-            ? defaultPeriodTimes[i]
-            : TimeOfDay(hour: 9 + i, minute: 0);
-
-        if (i + 1 < report.periodHeaders.length) {
-          final hText = report.periodHeaders[i + 1];
-          final m = RegExp(r'(\d{1,2})[:.](\d{2})').firstMatch(hText);
-          if (m != null) {
-            int h = int.parse(m.group(1)!);
-            final min = int.parse(m.group(2)!);
-            if (h < 8) h += 12; // PM adjustment
-            periodTime = TimeOfDay(hour: h, minute: min);
-          }
-        }
-
+        final timing = _parsePeriodTiming(report.periodHeaders, i);
+        final periodTime = timing.start;
         final timingStr =
             '${periodTime.hour.toString().padLeft(2, '0')}:${periodTime.minute.toString().padLeft(2, '0')}';
         final periodNum = i + 1;
         final notifId =
-            ('period_${targetWeekday}_${periodNum}_$code'.hashCode).abs().remainder(100000);
+            stableNotificationId('period_${targetWeekday}_${periodNum}_$code');
 
         try {
           final now = tz.TZDateTime.now(tz.local);
@@ -1188,36 +1478,68 @@ class NotificationService {
             scheduledDate = scheduledDate.add(const Duration(days: 1));
           }
 
-          await _localNotifications.zonedSchedule(
-            id: notifId,
-            title: '🔔 Period $periodNum: $subName',
-            body: 'Faculty: $facName • Time: $timingStr\nYour scheduled class is starting. Tap to open timetable.',
-            scheduledDate: scheduledDate,
-            notificationDetails: const NotificationDetails(
-              android: AndroidNotificationDetails(
-                timetableChannelId,
-                timetableChannelName,
-                channelDescription: timetableChannelDescription,
-                importance: Importance.max,
-                priority: Priority.high,
-                enableVibration: true,
-                playSound: true,
-                category: AndroidNotificationCategory.reminder,
-              ),
-              iOS: DarwinNotificationDetails(
-                presentAlert: true,
-                presentSound: true,
-              ),
+          const details = NotificationDetails(
+            android: AndroidNotificationDetails(
+              timetableChannelId,
+              timetableChannelName,
+              channelDescription: timetableChannelDescription,
+              importance: Importance.max,
+              priority: Priority.high,
+              enableVibration: true,
+              playSound: true,
+              category: AndroidNotificationCategory.reminder,
             ),
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-            matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-            payload: 'timetable',
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentSound: true,
+            ),
+            macOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentSound: true,
+            ),
           );
+
+          try {
+            await _localNotifications.zonedSchedule(
+              id: notifId,
+              title: 'Period $periodNum: $subName',
+              body: 'Faculty: $facName • Time: $timingStr\nYour scheduled class is starting. Tap to open timetable.',
+              scheduledDate: scheduledDate,
+              notificationDetails: details,
+              androidScheduleMode: androidMode,
+              matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+              payload: 'timetable',
+            );
+          } catch (_) {
+            if (androidMode == AndroidScheduleMode.exactAllowWhileIdle) {
+              androidMode = AndroidScheduleMode.inexactAllowWhileIdle;
+              await _localNotifications.zonedSchedule(
+                id: notifId,
+                title: 'Period $periodNum: $subName',
+                body: 'Faculty: $facName • Time: $timingStr\nYour scheduled class is starting. Tap to open timetable.',
+                scheduledDate: scheduledDate,
+                notificationDetails: details,
+                androidScheduleMode: androidMode,
+                matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+                payload: 'timetable',
+              );
+            } else {
+              rethrow;
+            }
+          }
+          newScheduledIds.add(notifId.toString());
           scheduledCount++;
         } catch (e) {
-          debugPrint('Could not schedule period $periodNum for $dayKey: $e');
+          debugPrint('Could not schedule period $periodNum for ${daySchedule.day}: $e');
         }
       }
+    }
+
+    // Persist newly scheduled IDs for clean cancellation on logout/refresh
+    if (prefs != null) {
+      try {
+        await prefs.setStringList(_scheduledTimetableIdsKey, newScheduledIds);
+      } catch (_) {}
     }
 
     // Also schedule daily evening summary alarm at 16:45 (4:45 PM)
@@ -1228,47 +1550,99 @@ class NotificationService {
       if (eveningTime.isBefore(now)) {
         eveningTime = eveningTime.add(const Duration(days: 1));
       }
-      await _localNotifications.zonedSchedule(
-        id: 88888,
-        title: 'Daily Attendance Summary',
-        body: 'Today\'s lectures are concluded. Tap to see classes attended, missed, and overall percentage.',
-        scheduledDate: eveningTime,
-        notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails(
-            summaryChannelId,
-            summaryChannelName,
-            channelDescription: summaryChannelDescription,
-            importance: Importance.max,
-            priority: Priority.high,
-            enableVibration: true,
-            playSound: true,
-            category: AndroidNotificationCategory.status,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: true,
-            presentSound: true,
-          ),
+      const summaryDetails = NotificationDetails(
+        android: AndroidNotificationDetails(
+          summaryChannelId,
+          summaryChannelName,
+          channelDescription: summaryChannelDescription,
+          importance: Importance.max,
+          priority: Priority.high,
+          enableVibration: true,
+          playSound: true,
+          category: AndroidNotificationCategory.status,
         ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.time,
-        payload: 'attendance',
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentSound: true,
+        ),
+        macOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentSound: true,
+        ),
       );
+      try {
+        await _localNotifications.zonedSchedule(
+          id: 88888,
+          title: 'Daily Attendance Summary',
+          body: 'Today\'s lectures are concluded. Tap to see classes attended, missed, and overall percentage.',
+          scheduledDate: eveningTime,
+          notificationDetails: summaryDetails,
+          androidScheduleMode: androidMode,
+          matchDateTimeComponents: DateTimeComponents.time,
+          payload: 'attendance',
+        );
+      } catch (_) {
+        if (androidMode == AndroidScheduleMode.exactAllowWhileIdle) {
+          androidMode = AndroidScheduleMode.inexactAllowWhileIdle;
+          await _localNotifications.zonedSchedule(
+            id: 88888,
+            title: 'Daily Attendance Summary',
+            body: 'Today\'s lectures are concluded. Tap to see classes attended, missed, and overall percentage.',
+            scheduledDate: eveningTime,
+            notificationDetails: summaryDetails,
+            androidScheduleMode: androidMode,
+            matchDateTimeComponents: DateTimeComponents.time,
+            payload: 'attendance',
+          );
+        } else {
+          rethrow;
+        }
+      }
     } catch (e) {
       debugPrint('Error scheduling evening summary alarm: $e');
     }
 
     debugPrint(
-        'Scheduled $scheduledCount timetable period reminders + evening summary exact alarm.');
+        'Scheduled $scheduledCount timetable period reminders + evening summary alarm ($androidMode).');
   }
 
-  /// Syncs student timetable and registers period alarms
-  Future<void> syncTimetableAndReminders() async {
+  /// Re-schedules timetable alarms only if the fetched timetable differs from
+  /// the last scheduled snapshot (or if legacy alarms haven't been migrated).
+  Future<void> syncTimetableIfChanged(
+    StudentTimeTableReport report, {
+    String? rollNo,
+  }) async {
+    if (report.schedules.isEmpty) return;
+    final studentId = (rollNo != null && rollNo.isNotEmpty)
+        ? rollNo
+        : (_activeWatchingRoll.isNotEmpty
+            ? _activeWatchingRoll
+            : (HitamAuthService().activeUserId ?? 'student'));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hasMigratedIds = prefs.containsKey(_scheduledTimetableIdsKey);
+      final savedSig = prefs.getString('$_timetableSignaturePrefix$studentId');
+      final currentSig = computeTimetableSignature(report);
+      if (hasMigratedIds && savedSig == currentSig) {
+        return;
+      }
+    } catch (_) {}
+    await scheduleTimetablePeriodReminders(report, rollNo: studentId);
+  }
+
+  /// Syncs student timetable from WebPros and registers period alarms.
+  Future<void> syncTimetableAndReminders({bool onlyIfChanged = false}) async {
     try {
       await HitamAuthService().ensureAuthenticated();
       final scraper = HitamScraperService();
-      final ttReport = await scraper.fetchStudentTimeTable();
+      final ttReport =
+          await scraper.fetchStudentTimeTable() ?? scraper.latestTimeTable;
       if (ttReport != null && ttReport.schedules.isNotEmpty) {
-        await scheduleTimetablePeriodReminders(ttReport);
+        if (onlyIfChanged) {
+          await syncTimetableIfChanged(ttReport);
+        } else {
+          await scheduleTimetablePeriodReminders(ttReport);
+        }
       }
     } catch (e) {
       debugPrint('Error syncing timetable and reminders: $e');
@@ -1306,8 +1680,10 @@ class NotificationService {
   Future<void> checkAndNotifyAttendance(
     StudentAttendanceReport currentReport, {
     bool forceNotifySummary = false,
+    bool suppressOsNotification = false,
   }) async {
     if (currentReport.subjects.isEmpty) return;
+    final bool silent = suppressOsNotification || _isAppInForeground;
     final rollNo = currentReport.rollNo.isNotEmpty
         ? currentReport.rollNo
         : (HitamAuthService().activeUserId ?? 'student');
@@ -1349,16 +1725,23 @@ class NotificationService {
       }
 
       if (prevRaw == null) {
-        // First time seeing attendance: save snapshot
+        // First time seeing attendance: save snapshot silently when foregrounded
         await prefs.setString(key, jsonEncode(newSnapshot));
 
-        // Automatically push attendance summary notification
-        await pushAttendanceSummaryNotification(currentReport);
-
-        // If attendance is below 75%, immediately send shortage warning
-        if (currentReport.overallPercentage < 75.0) {
-          await checkShortageWarning(currentReport, force: true);
+        if (!silent) {
+          await pushAttendanceSummaryNotification(currentReport);
+          if (currentReport.overallPercentage < 75.0) {
+            await checkShortageWarning(currentReport, force: true);
+          }
+        } else {
+          notifyInboxChanged();
         }
+        return;
+      }
+
+      if (silent) {
+        await prefs.setString(key, jsonEncode(newSnapshot));
+        notifyInboxChanged();
         return;
       }
 
@@ -1391,8 +1774,8 @@ class NotificationService {
             if (attendedDiff > 0) {
               // Student was marked PRESENT in this subject
               presentDetected++;
-              final int notifId =
-                  ('present_${s.subjectCode}_${s.classesHeld}'.hashCode).abs().remainder(100000);
+              final int notifId = stableNotificationId(
+                  'present_${s.subjectCode}_${s.classesHeld}');
               await showNotification(
                 id: notifId,
                 title: '🟢 Marked Present: ${s.subjectName}',
@@ -1404,8 +1787,8 @@ class NotificationService {
             } else {
               // Student was marked ABSENT in this subject
               absentDetected++;
-              final int notifId =
-                  ('absent_${s.subjectCode}_${s.classesHeld}'.hashCode).abs().remainder(100000);
+              final int notifId = stableNotificationId(
+                  'absent_${s.subjectCode}_${s.classesHeld}');
               await showNotification(
                 id: notifId,
                 title: '🔴 Marked ABSENT: ${s.subjectName}',
@@ -1449,8 +1832,7 @@ class NotificationService {
             ? 'Need ${report.classesNeeded} consecutive classes to reach 75%'
             : 'Maintain current attendance');
 
-    final int notifId =
-        ('summary_${report.rollNo}_${DateTime.now().minute}'.hashCode).abs().remainder(100000);
+    final int notifId = stableNotificationId('summary_${report.rollNo}');
 
     final pctFormatted = formatReportPercentage(report.overallPercentage);
 
@@ -1465,13 +1847,13 @@ class NotificationService {
     );
   }
 
-  /// Starts the continuous zero-delay real-time pulse monitor
+  /// Starts the continuous real-time pulse monitor
   void startRealtimePulse() {
     _realtimeTimer?.cancel();
-    _lastPollTimestamp = DateTime.now().subtract(const Duration(seconds: 5));
+    _lastPollTimestamp = DateTime.now().subtract(const Duration(seconds: 15));
 
-    // Poll every 5 seconds for zero-delay notification arrival
-    _realtimeTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
+    // Poll every 15 seconds for responsive notification arrival without battery drain
+    _realtimeTimer = Timer.periodic(const Duration(seconds: 15), (timer) async {
       await _checkRealtimeUpdates();
     });
     debugPrint(
@@ -1513,17 +1895,19 @@ class NotificationService {
               final String screen =
                   alert['targetScreen']?.toString() ?? 'dashboard';
 
-              // Fire native alert heads-up notification immediately
-              await showNotification(
-                id: id.hashCode.abs().remainder(100000),
-                title: title,
-                body: body,
-                payload: screen,
-                type: type,
-              );
-              debugPrint('Real-time notification presented: $title ($type)');
+              if (!_isAppInForeground) {
+                await showNotification(
+                  id: stableNotificationId('remote_$id'),
+                  title: title,
+                  body: body,
+                  payload: screen,
+                  type: type,
+                );
+                debugPrint('Real-time notification presented: $title ($type)');
+              }
             }
           }
+          notifyInboxChanged();
         }
         if (data['timestamp'] != null) {
           _lastPollTimestamp = DateTime.parse(data['timestamp']);
@@ -1828,5 +2212,6 @@ class NotificationService {
     stopRealtimePulse();
     _payloadStreamController.close();
     _attendanceUpdateController.close();
+    _notificationsChangedController.close();
   }
 }

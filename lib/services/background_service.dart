@@ -3,12 +3,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
+import '../config/api_config.dart';
 import 'hitam_auth_service.dart';
 import 'notification_service.dart';
 
 const String attendanceSyncTaskKey = 'intelligent_erp_attendance_sync_task';
 const String periodicAttendanceSyncUniqueName =
     'intelligent_erp_periodic_attendance_sync';
+const String oneOffAttendanceSyncUniqueName =
+    'intelligent_erp_one_off_attendance_sync';
 
 /// Background task dispatcher invoked by Android WorkManager even when
 /// the app is completely closed, killed from recents, or after device reboot.
@@ -19,7 +22,8 @@ void callbackDispatcher() {
     debugPrint('Background Worker triggered: $taskName at ${DateTime.now()}');
 
     try {
-      // 1. Initialize notification channels and native plugin
+      // 1. Load custom API base URL (if any) and initialize notification channels
+      await ApiConfig.init();
       await NotificationService().initialize();
 
       // 2. Silently re-authenticate with WebPros using saved credentials
@@ -27,15 +31,11 @@ void callbackDispatcher() {
       debugPrint('Background Worker: ensureAuthenticated result = $authOk');
 
       if (authOk) {
-        // 3. Fetch latest live attendance from WebPros and push notifications
-        // Detects new Present / Absent marks with faculty name, percentage diffs, <75% shortages, and evening summaries
+        // 3. Fetch latest live attendance, shortage warnings, evening summary, fees & current period
         await NotificationService().syncAttendanceNow();
 
-        // 4. Ensure weekly period timetable reminders and exact alarms are active
+        // 4. Ensure weekly period timetable reminders and alarms stay synced
         await NotificationService().syncTimetableAndReminders();
-
-        // 5. Check if evening attendance summary should be dispatched
-        await NotificationService().checkEveningSummaryNow();
       } else {
         // Even if WebPros network login encountered a temporary issue, evaluate cached student alerts & timetable
         final prefs = await SharedPreferences.getInstance();
@@ -103,7 +103,7 @@ class BackgroundService {
     }
   }
 
-  /// Trigger a one-off background sync immediately
+  /// Trigger a one-off background sync immediately (deduplicated)
   Future<void> triggerImmediateSync() async {
     if (kIsWeb) return;
     try {
@@ -111,8 +111,9 @@ class BackgroundService {
         await initialize();
       }
       await Workmanager().registerOneOffTask(
-        'one_off_sync_${DateTime.now().millisecondsSinceEpoch}',
+        oneOffAttendanceSyncUniqueName,
         attendanceSyncTaskKey,
+        existingWorkPolicy: ExistingWorkPolicy.keep,
         constraints: Constraints(
           networkType: NetworkType.connected,
         ),
@@ -120,12 +121,13 @@ class BackgroundService {
     } catch (_) {}
   }
 
-  /// Cancel background sync task (e.g. on user logout)
+  /// Cancel background sync tasks (e.g. on user logout)
   Future<void> cancelAttendanceSyncTask() async {
     if (kIsWeb) return;
     try {
       await Workmanager().cancelByUniqueName(periodicAttendanceSyncUniqueName);
-      debugPrint('BackgroundService: Periodic task cancelled.');
+      await Workmanager().cancelByUniqueName(oneOffAttendanceSyncUniqueName);
+      debugPrint('BackgroundService: Background sync tasks cancelled.');
     } catch (_) {}
   }
 
